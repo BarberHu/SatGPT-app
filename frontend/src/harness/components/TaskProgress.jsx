@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
+import { ProgressCircle } from '@react-spectrum/s2';
 
 const LONG_WAIT_MS = 30_000;
 const toolLabels = {
@@ -58,7 +58,7 @@ export default function TaskProgress({ activity, reconnecting, stopping }) {
   const createdAt = Date.parse(activity.createdAt);
   const startedAt = Number.isFinite(createdAt) ? Math.min(createdAt, observedAt) : observedAt;
   return <div className="agent-task-progress">
-    <Loader2 className="agent-spin" size={14} aria-hidden="true" />
+    <ProgressCircle isIndeterminate size="S" aria-label="Task in progress" />
     <ActivityStatus key={activity.noticeId ?? 'initial'} activity={activity} reconnecting={reconnecting}
       stopping={stopping} startedAt={startedAt} />
   </div>;

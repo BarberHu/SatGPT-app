@@ -2,7 +2,7 @@
 
 ## 文档范围
 
-本文说明当前 `pro2.0` 的匿名多用户 Harness 运行架构，包括浏览器身份与会话归属、SQLite 任务队列、共享 SDK runtime、GEE/OSM/地理编码工具、可选本地快照，以及诊断与验证方法。文中的运行行为以当前仓库配置和实现为准；历史实施工作树、临时分支与本地路径不是部署前提。
+本文说明当前 `pro2.0` 的匿名多用户 Harness 运行架构，包括浏览器身份与会话归属、数据库任务队列、共享 SDK runtime、GEE/OSM/地理编码工具、可选本地快照，以及诊断与验证方法。文中的运行行为以当前仓库配置和实现为准；历史实施工作树、临时分支与本地路径不是部署前提。
 
 ## 运行关系
 
@@ -18,7 +18,7 @@
 
 - SDK 的公开 API 负责初始化、创建和恢复原生会话、执行与订阅。模型上下文、循环与会话日志由 Harness 管理。
 - Harness 插件通过 `ctx.agents.get()` 和原生 `Agent.cancel()` 停止目标会话，通过 `exec.agent.session.id` 定位工具来源。`output.presentationMeta` 进入持久化的 `tool/result.data.meta`。取消端点由 SatGPT 的本机插件提供，使用独立认证令牌。
-- SatGPT 使用 SQLite 保存归属、页面消息和接纳回执，用任务绑定向插件交付不可变的地理范围及产物目录。SSE 的等待使用异步通知。掉线后的页面可按游标补读，终态以服务端保存的快照为准。
+- SatGPT 使用[已绑定的 PostgreSQL 或兼容 SQLite](POSTGRES_CHAT.md)保存归属、页面消息和接纳回执，用任务绑定向插件交付不可变的地理范围及产物目录。SSE 的等待使用异步通知。掉线后的页面可按游标补读，终态以服务端保存的快照为准。
 
 官方参考为固定标签 `dsh-v0.2.1-rc.2`。已核对安装包的 Python API 和 client 文件与该标签一致。 [Python SDK](https://github.com/deepseek-ai/deepseek-harness/tree/dsh-v0.2.1-rc.2/python/sdk) · [Agent 扩展接口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.2/packages/core/agent/README.md) · [工具定义](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.1-rc.2/packages/core/tools/src/index.ts)
 
@@ -89,7 +89,7 @@
 
 HTTPS 网关设置 `SATGPT_PUBLIC_ORIGIN` 为浏览器实际访问的 origin，启用 `SATGPT_COOKIE_SECURE=true`。网关应保留浏览器 Host，后端的 Uvicorn 转发头信任范围限定为实际代理。调试时使用同源前端端口。API 脚本先访问 `/api/harness/session`，在后续请求带回 Cookie，同源写请求附带 Origin，提交附带 conversation_id 和 request_id。
 
-个人任务在页面点停止。服务维护时停止前端与后端进程，再用同一状态目录重启。默认状态在 `harness/state/multiuser/` 下，需要一起保留 SQLite、`identity.key`、原生 `dsh-home/` 和 `artifacts/`。如使用 Compose，保留 `harness_state` 卷。上次排队或仍活动的回执恢复为 interrupted，用户自行决定是否重新提交。
+个人任务在页面点停止。服务维护时停止前端与后端进程，再用同一状态目录重启。默认状态在 `harness/state/multiuser/` 下，需要一起保留数据库备份、`identity.key`、原生 `dsh-home/` 和 `artifacts/`。如使用 Compose，保留 `harness_state` 卷。上次排队或仍活动的回执恢复为 interrupted，用户自行决定是否重新提交。
 
 收到 runtime 不可用时查看 `/readyz`，再对整个后端做进程级恢复。该操作影响进程内全部活动任务。清理不能确认的任务持续占用自己的名额，进程重启后可查看其结果状态。
 
@@ -118,13 +118,13 @@ Compose 部署在原配置后追加 `-f scripts/docker/compose.osm-snapshots.yml
 
 会话地理数据索引保存已提交的研究区、洪水分类和新查询到的道路、建筑及 POI。每份 OSM GeoJSON 通过 `artifact_ref` 支持地图和下载，通过 `data_ref` 支持同一会话的检索和分析。`geo_data_search` 可按类型、关键词、日期和研究区引用检索，`geo_data_info` 返回字段和可用工具。`gee_eval`、`gee_layer` 和 `gee_publish_flood` 支持通过 `inputs` 绑定研究区或掩膜引用。道路叠加接收 `flood_data_ref` 和 `road_data_ref`，建筑和 POI 分析可向 `gee_osm_analyze` 传入 `osm_data_ref`，同一任务也可使用 `osm_ref`。模型只接收引用、范围摘要和统计，完整几何由后端读取。历史任务沿用现有索引和访问方式。
 
-## SQLite 排队
+## 数据库排队
 
 提交成功返回 `202` 和 `queued`。任务记录与用户消息在同一事务写入，调度器按提交顺序领取。启动、运行、停止和清理占用执行槽。排队任务可以用原任务 ID 查询和接收 SSE，关闭页面后刷新仍可恢复进度。
 
 同一聊天的排队任务也占用该聊天的唯一名额。重复提交返回 `409`，原请求的幂等重试返回原回执。取消排队任务直接进入 `cancelled`，无需打开原生会话。原有的 `SATGPT_AGENT_TASKS_PER_OWNER` 配置已取消，旧环境中的同名变量不再参与校验或调度。
 
-每个被领取的任务回执记录 `created_at`、`dispatched_at` 和 `queue_wait_ms`。`started_at` 仍表示任务进入运行阶段。SQLite 新增队列索引和同聊天未完成任务的唯一索引，已有任务表和终态记录可以继续使用。
+每个被领取的任务回执记录 `created_at`、`dispatched_at` 和 `queue_wait_ms`。`started_at` 仍表示任务进入运行阶段。数据库使用队列索引和同聊天未完成任务的唯一索引，已有任务表和终态记录可以继续使用。
 
 用回执中的任务 ID 和 Harness 原生工具 `call_id` 对齐诊断日志。后台缩略图沿用所属图层的工具调用 ID，可按 `operation` 区分。`enqueued` 到 `claimed` 是 worker 等待，立即领取的调用没有入队事件。`worker_stage` 的 `duration_ms` 来自 Python 的单调时钟，涵盖校验、Earth Engine 初始化或复用、脚本、结果取回、地图 ID、缩略图生成、下载与产物写入。`returned.worker_stages_reported=false` 表示没有收到内部阶段，常见于取消、超时或进程退出。`http_requests` 独立记录 worker 观察到的 Requests 发送和 PNG 下载尝试，涵盖脚本内的 GEE 请求，范围限于 Python worker 的这两个入口。STAC、浏览器瓦片和传输层自动重试的次数不在此列。
 
@@ -139,8 +139,8 @@ Harness 运行时启动时，插件在后台用同一个单槽缩略图池预热
 ~~~diff
 - if len(self.active) >= self.limit:
 -     raise AdmissionError('global_capacity', 'Too many active analyses. Try again shortly.')
-+ # 提交在 SQLite 写入 queued 回执。
-+ # _dispatch_queued() 仅在有空闲执行槽时从 SQLite 领取任务。
++ # 提交在数据库写入 queued 回执。
++ # _dispatch_queued() 仅在有空闲执行槽时从数据库领取任务。
 ~~~
 
 ### 排队改造验证

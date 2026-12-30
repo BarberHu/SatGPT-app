@@ -1,5 +1,6 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { findByRole, within } from '@testing-library/dom';
 import MapLayerCard from './MapLayerCard';
 import { layerLegend, layerPresentation, messageLayerPresentation } from '../../map/layerPresentation';
 import { normalizeLayer } from '../../map/layerSpec';
@@ -54,9 +55,10 @@ test('card has real static preview, metadata, legend, visibility/details/locate/
     expect(node.textContent).not.toContain('分析当前区域');
     expect(node.querySelector('img').getAttribute('src')).toBe('/api/previews/test.png');
     await act(async () => node.querySelector('[aria-label="View layer preview 地形高程"]').click());
-    expect(document.querySelector('[role=dialog] img').getAttribute('src')).toBe('/api/previews/test.png');
-    await act(async () => document.querySelector('[role=dialog] button:last-child').click());
-    await act(async () => node.querySelector('input').click());expect(onToggle).toHaveBeenCalledWith('terrain', false);
+    const dialog = await findByRole(document.body, 'dialog');
+    expect(within(dialog).getByRole('img').getAttribute('src')).toBe('/api/previews/test.png');
+    await act(async () => within(dialog).getByRole('button', { name: /close|dismiss/i }).click());
+    await act(async () => within(node).getByRole('button', { name: 'Hide 地形高程', pressed: true }).click());expect(onToggle).toHaveBeenCalledWith('terrain', false);
     const locate = node.querySelector('[aria-label="Zoom to 地形高程"]');
     const details = node.querySelector('[aria-label="Layer details 地形高程"]');
     expect(locate.nextElementSibling).toBe(node.querySelector('.agent-layer-eye'));
@@ -97,7 +99,7 @@ test('normal reload lives in details while unavailable and running layers keep a
     expect(node.querySelectorAll('[aria-label="Reload 地形高程"]')).toHaveLength(1);
     await act(async () => render({ tiles: 'error' }, { reloadable: false, reloadUnavailableReason: 'Missing original scope' }));
     const legacyReload = node.querySelector('[aria-label="Reload 地形高程"]');
-    expect(legacyReload.title).toBe('Missing original scope');
+    expect(document.getElementById(legacyReload.getAttribute('aria-describedby')).textContent).toBe('Missing original scope');
     expect(legacyReload.disabled).toBe(true);
   } finally { await act(async () => root.unmount()); node.remove(); delete globalThis.IS_REACT_ACT_ENVIRONMENT; }
 });
@@ -119,7 +121,7 @@ test('a new layer stays usable while its preview changes from pending to ready',
     await act(async () => root.render(<MapLayerCard layer={pending} onToggle={onToggle} />));
     expect(node.querySelector('[aria-label="Generating static preview"]')).not.toBeNull();
     expect(node.querySelector('img')).toBeNull();
-    await act(async () => node.querySelector('input').click());
+    await act(async () => node.querySelector('.agent-layer-eye').click());
     expect(onToggle).toHaveBeenCalledWith(pending.id, false);
     await act(async () => root.render(<MapLayerCard layer={normalizeLayer({ ...raw, thumbnail_status: 'ready' })} onToggle={onToggle} />));
     expect(node.querySelector('[aria-label="Generating static preview"]')).toBeNull();

@@ -46,14 +46,14 @@ test('reply parts and the final body stay outside the manually controlled work d
   try {
     await act(async () => root.render(<ChatMessage message={message} />));
     const runTimeline = node.querySelector('[aria-label="Run timeline"]');
-    const summary = runTimeline.querySelector(':scope > summary');
-    expect(runTimeline.open).toBe(false);
+    const summary = runTimeline.querySelector('button[aria-expanded]');
+    expect((runTimeline.querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
     expect(summary.querySelector('.agent-assistant-avatar')).not.toBeNull();
     expect(summary.querySelector('.agent-assistant-label').textContent).toBe('SatGPT');
     expect(summary.querySelector('.agent-run-status').textContent).toMatch(/^Running · \d+s$/);
-    expect(summary.querySelector(':scope > .agent-chevron')).not.toBeNull();
+    expect(summary.getAttribute('aria-controls')).toBeTruthy();
     expect(summary.querySelector('[data-event-id]')).toBeNull();
-    expect(summary.nextElementSibling.classList.contains('agent-run-phases')).toBe(true);
+    expect(document.getElementById(summary.getAttribute('aria-controls')).querySelector('.agent-run-phases')).not.toBeNull();
     expect([...runTimeline.querySelectorAll('[data-event-id]')].map(n => n.dataset.eventId)).toEqual(['1', '3', '4']);
     expect(node.querySelector('.agent-reply-part').textContent).toBe('Checking now.');
     expect(node.querySelectorAll('.agent-markdown')).toHaveLength(2);
@@ -61,22 +61,22 @@ test('reply parts and the final body stay outside the manually controlled work d
     expect(node.textContent.match(/Final answer\./g)).toHaveLength(1);
     expect(node.textContent).toContain('5s');
     await act(async () => summary.click());
-    await act(async () => runTimeline.querySelector('.agent-run-phase > summary').click());
-    expect(runTimeline.open).toBe(true);
+    await act(async () => runTimeline.querySelector('.agent-run-phase button[aria-expanded]').click());
+    expect((runTimeline.querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(true);
     const thinking = node.querySelector('[data-kind="reasoning"]');
-    expect(thinking.open).toBe(false);
-    await act(async () => thinking.querySelector('summary').click());
-    expect(thinking.open).toBe(true);
+    expect((thinking.querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
+    await act(async () => thinking.querySelector('button[aria-expanded]').click());
+    expect((thinking.querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(true);
     expect(thinking.querySelector('.agent-thought-text').textContent).toBe('first thought');
     await act(async () => root.render(<ChatMessage message={message} reconnecting />));
     expect(summary.querySelector('.agent-run-status').textContent).toContain('Reconnecting…');
     await act(async () => root.render(<ChatMessage message={{ ...message, pending: false, streaming: false,
       run: { ...message.run, status: 'completed', finishedAt: new Date().toISOString() } }} />));
-    expect(runTimeline.open).toBe(true);
+    expect((runTimeline.querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(true);
     expect(summary.querySelector('.agent-run-status').textContent).toContain('Completed');
     expect(summary.querySelector('.agent-assistant-label').textContent).toBe('SatGPT');
     await act(async () => summary.click());
-    expect(runTimeline.open).toBe(false);
+    expect((runTimeline.querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
     expect(node.querySelector('.agent-reply-part').textContent).toBe('Checking now.');
 
     await act(async () => root.render(<ChatMessage message={{ ...message, pending: false, streaming: false,
@@ -100,7 +100,7 @@ test('failed replies use Interrupted in the timeline and Incomplete only when th
   try {
     await renderFailure({ ...failure, started_at: '2026-11-20T00:00:00Z', finished_at: '2026-11-20T00:00:03Z',
       timeline: [row('1', 'reasoning', 'Checking data.')] });
-    const summary = node.querySelector('.agent-run-timeline > summary');
+    const summary = node.querySelector('.agent-run-timeline button[aria-expanded]');
     expect(summary.querySelector('.agent-assistant-label').textContent).toBe('SatGPT');
     expect(summary.querySelector('.agent-run-status').textContent).toBe('Interrupted · 3s');
     expect(node.querySelector('.agent-failure')).toBeNull();

@@ -1,25 +1,51 @@
 import React, { useState } from 'react';
+import { parseDate } from '@internationalized/date';
+import { Badge, Button, ButtonGroup, Content, DatePicker, Form, InlineAlert, NumberField } from '@react-spectrum/s2';
+import { style } from '@react-spectrum/s2/style' with { type: 'macro' };
 import { defaultPresetParams, localDate } from '../config/presetLayerCatalog';
 
+const fill = style({ width: 'full', minWidth: 0 });
+const yearFormat = { useGrouping: false, maximumFractionDigits: 0 };
+
 export default function PresetParameterForm({ preset, onApply, disabled, initialParams, editing, onCancel }) {
-  const [params, setParams] = useState(() => initialParams || defaultPresetParams(preset));
+  const [params] = useState(() => initialParams || defaultPresetParams(preset));
   const [error, setError] = useState('');
-  const input = (key, title, type, attributes = {}) => <label key={key}>{title}<input name={key} aria-label={title} type={type}
-    value={params[key] ?? ''} {...attributes} onChange={event => { const value = event.target.value; setParams(current => ({ ...current, [key]: value })); }} required /></label>;
-  return <form className="preset-parameters" onSubmit={event => {
-    event.preventDefault(); setError('');
-    try { onApply(Object.fromEntries(new FormData(event.currentTarget))); } catch (error) { setError(error.message); }
-  }}>
+  const endLimit = parseDate(localDate(new Date()));
+
+  function submit(event) {
+    event.preventDefault();
+    if (disabled) return;
+    setError('');
+    // Spectrum's named fields submit raw numbers and calendar dates (no time zone shift).
+    const values = Object.fromEntries(new FormData(event.currentTarget));
+    try { onApply(values); }
+    catch (cause) { setError(cause.message); }
+  }
+
+  return <Form UNSAFE_className="preset-parameters" onSubmit={submit}>
+    {preset.model && <Badge size="S" variant="informative" fillStyle="subtle">Model-based index</Badge>}
     <p>{preset.infoText}</p>
-    {preset.model ? <span className="preset-badge">Model-based index</span> : null}
-    {preset.form === 'years' ? <div className="preset-inputs">{input('year_start', 'Start year', 'number', { min: 1984, max: 2021 })}{input('year_end', 'End year', 'number', { min: 1984, max: 2021 })}</div> : null}
-    {preset.form === 'dates' ? <><div className="preset-inputs">{input('time_start', 'Start date', 'date', { min: preset.model ? '2020-03-28' : '2000-11-01', max: localDate(new Date()) })}
-      {input('time_end', 'End date (exclusive)', 'date', { max: localDate(new Date()) })}</div>
+    {preset.form === 'years' && <div className="preset-years">
+      {['start', 'end'].map(side => <NumberField key={side} size="M" styles={fill}
+        name={`year_${side}`} label={side === 'start' ? 'Start year' : 'End year'}
+        defaultValue={Number(params[`year_${side}`])} minValue={1984} maxValue={2021}
+        formatOptions={yearFormat} isRequired />)}
+    </div>}
+    {preset.form === 'dates' && <>
+      <DatePicker name="time_start" label="Start date" size="S" styles={fill} isRequired
+        minValue={parseDate(preset.model ? '2020-03-28' : '2000-11-01')} maxValue={endLimit}
+        defaultValue={parseDate(params.time_start)} />
+      <DatePicker name="time_end" label="End date (exclusive)" size="S" styles={fill} isRequired
+        maxValue={endLimit} defaultValue={parseDate(params.time_end)} />
       <small>{preset.minRecentWindow}–{preset.maxRecentWindow} days. Source observations may lag. {preset.model ? 'Uses a preceding 3-year baseline.' : 'Selects monthly MODIS products by timestamp.'}</small>
-      {preset.model ? input('cloud_threshold', 'Maximum scene cloud cover (%)', 'number', { min: 0, max: 100 }) : null}</> : null}
-    {preset.form === 'fixed' ? <small>Fixed dataset; no date adjustment. {preset.detailText}</small> : null}
-    {error ? <p role="alert">{error}</p> : null}
-    <div className="preset-actions"><button className="preset-primary" type="submit" disabled={disabled}>{editing ? 'Apply to this layer' : 'Load layer'}</button>
-      {onCancel ? <button type="button" onClick={onCancel}>Cancel</button> : null}</div>
-  </form>;
+      {preset.model && <NumberField size="S" styles={fill} name="cloud_threshold" label="Maximum scene cloud cover (%)"
+        minValue={0} maxValue={100} defaultValue={Number(params.cloud_threshold)} isRequired />}
+    </>}
+    {preset.form === 'fixed' && <small>Fixed dataset · {preset.detailText}</small>}
+    {error && <InlineAlert variant="negative" fillStyle="subtleFill"><Content>{error}</Content></InlineAlert>}
+    <ButtonGroup size="M">
+      <Button variant="accent" type="submit" isDisabled={disabled}>{editing ? 'Apply to this layer' : 'Load layer'}</Button>
+      {onCancel && <Button variant="secondary" type="button" onPress={onCancel}>Cancel</Button>}
+    </ButtonGroup>
+  </Form>;
 }

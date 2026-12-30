@@ -16,7 +16,7 @@ The application has two modes: **Static layers (Basic)** and **Intelligent analy
 | Conversations | Streamed answers, an ordered run timeline, saved conversation history, switching during a run, and stopping running or queued tasks. |
 | Result layers | Per-conversation layer isolation, thumbnails, observation dates, sources, legends, visibility controls, location, and removal. |
 | Charts | Interactive ECharts charts rendered after a response finishes, with configuration copying and PNG export. |
-| Shared workspace | A persistent map across mode switches, resizable chat and map panels, narrow-screen views, a scale bar, and map screenshots. |
+| Shared workspace | A full-size map across mode switches, resizable floating panels, narrow-screen sheets, a scale bar, and map screenshots. |
 
 Grid selection resolves the clicked feature's `FID` against the original GeoJSON. The displayed selection and analysis request use the same complete geometry, independently of map zoom and tile clipping.
 
@@ -26,10 +26,10 @@ Grid selection resolves the clicked feature's `FID` against the original GeoJSON
 | --- | --- |
 | `frontend/` | React, Vite, Mapbox GL JS, Streamdown, and ECharts; shared map and Basic/Agent interfaces. |
 | `basic/` | Basic Python module for analysis and question answering, integrated into the unified API. |
-| `harness/` | Python FastAPI backend, shared DeepSeek Harness runtime, durable SQLite task queue, GEE/OSM/geocoding tools and workers, and server-sent events (SSE). |
+| `harness/` | Python FastAPI backend, shared DeepSeek Harness runtime, durable task queue, GEE/OSM/geocoding tools and workers, and server-sent events (SSE). |
 | `scripts/` | Windows setup and startup scripts, plus Docker Compose deployment. |
 
-The backend installs the bundled `flood-extent`, `flood-exposure`, `sentinel2-latest`, and `rainfall-analysis` Skills. Agent tasks enter a durable SQLite queue and run up to the configured execution-slot limit; switching conversations leaves the original task running in the background and saves its results to the original conversation.
+The backend installs the bundled `flood-extent`, `flood-exposure`, `sentinel2-latest`, and `rainfall-analysis` Skills. Agent tasks enter a durable task queue and run up to the configured execution-slot limit; switching conversations leaves the original task running in the background and saves its results to the original conversation.
 
 ## Prerequisites
 
@@ -118,9 +118,11 @@ Use `.\scripts\windows\satgpt.bat dev --frontend-only` to start Vite when the de
 4. Use the square **Stop response** button to cancel a running or queued task. The task is recorded as **Stopped**, its runtime is closed when applicable, and you can send a follow-up. Stopping does not require text in the input or an available map.
 5. Inspect result layer cards for thumbnails, observation dates, sources, and legends. Toggle visibility, inspect details, locate a layer, or remove it. Unknown dates are marked explicitly; a failed thumbnail does not prevent use of the interactive layer.
 6. Request a chart when useful. Valid lowercase `echarts` JSON blocks render after the answer finishes; chart options remain available for copying, and charts can be exported as PNG. Invalid options show their source and an error. The development-only preview is available at [http://127.0.0.1:3001/?review=echarts](http://127.0.0.1:3001/?review=echarts).
-7. Use the screenshot button to save the current shared map view once the map is ready. On narrow screens, open the Agent map view first.
+7. Use the screenshot button to save the current shared map view once the map is ready.
 
-Mode switches preserve the map and camera without reloading the basemap or automatically locating a result. Agent layers are isolated by conversation. The scale bar follows map movement, zoom, and panel resizing, switching between meters and kilometers.
+Mode switches preserve the map and camera without reloading the basemap or automatically locating a result. Agent layers are isolated by conversation. The scale bar follows map movement and zoom, switching between meters and kilometers.
+
+Drag the right edge of Layer library or chat to resize it, or focus the handle and use the arrow keys. Double-click or press Enter to restore the default width. The history button opens conversations in the same panel. On narrow screens, collapse the sheet to reveal Current layers. Panel changes preserve the map extent, including the area behind the panel.
 
 The interface uses English, `en-US` dates and numbers, and `m` / `km` distances. Basemap labels prefer English where available and retain the original name otherwise. Basic summaries, Agent answers, layer names, and legends default to English, while explicit requests for another language are respected. Existing messages, layer metadata, and user input are not automatically translated. **Settings** is currently a placeholder and does not accept or store personal API keys.
 
@@ -213,9 +215,9 @@ The canonical backend command is `harness\.venv\Scripts\python.exe satgpt_config
 
 Existing `.env`, credentials, `harness/state/`, browser layer records and `basic-venv/` are preserved. After stopping all old services and verifying the unified setup, you may remove only the obsolete `basic-venv/` directory yourself. Keep `harness/.venv/` and `harness/state/`. For Compose upgrades, stop the old stack first without `-v`, then use the same project name and `harness_state` volume; see [PRODUCTION.md](PRODUCTION.md).
 
-Harness keeps multi-turn local sessions and uses a durable SQLite queue with `SATGPT_AGENT_TASKS` concurrent execution slots. One shared runtime keeps up to `SATGPT_AGENT_RESIDENT_SESSIONS` native sessions resident. GEE tool calls use the on-demand worker pool configured by `SATGPT_GEE_WORKERS` and `SATGPT_GEE_QUEUE_LIMIT`; catalog refresh and thumbnail work use their own bounded background resources. Basic limits synchronous GEE requests and runs them off the HTTP event loop. The browser loads rendered preset tiles from Earth Engine and road and building tiles from Mapbox.
+Harness keeps multi-turn local sessions and uses a durable task queue with `SATGPT_AGENT_TASKS` concurrent execution slots. One shared runtime keeps up to `SATGPT_AGENT_RESIDENT_SESSIONS` native sessions resident. GEE tool calls use the on-demand worker pool configured by `SATGPT_GEE_WORKERS` and `SATGPT_GEE_QUEUE_LIMIT`; catalog refresh and thumbnail work use their own bounded background resources. Basic limits synchronous GEE requests and runs them off the HTTP event loop. The browser loads rendered preset tiles from Earth Engine and road and building tiles from Mapbox.
 
-The HTTP process, thread resources, memory, and failure boundary are shared. A backend restart interrupts both modes; accepted task receipts and conversation records are stored in SQLite, while active runtime work and business-layer caches remain process-local. One HTTP worker and one backend replica are required because the local runtime and state are not coordinated across processes. This consolidation does not promise faster model/GEE responses or lower memory usage.
+The HTTP process, thread resources, memory, and failure boundary are shared. A backend restart interrupts both modes. Accepted task receipts and conversation records use the configured [PostgreSQL or SQLite store](docs/POSTGRES_CHAT.md). Active runtime work stays process-local. PostgreSQL also persists saved areas, business layers and workspace settings for each anonymous browser. To import older data from the original site, open **Intelligent analysis → Saved areas → Import browser data** and select only your own records. One HTTP worker and one backend replica are required because the local runtime and state are not coordinated across processes. This consolidation does not promise faster model/GEE responses or lower memory usage.
 
 ## Further documentation
 

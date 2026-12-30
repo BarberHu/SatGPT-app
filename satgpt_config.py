@@ -18,7 +18,7 @@ DEFAULTS = {
     'FRONTEND_HOST': '127.0.0.1', 'FRONTEND_PORT': '3000',
     'SATGPT_SERVICE_HOST': '127.0.0.1', 'SATGPT_ALLOW_REMOTE_HARNESS': 'false',
     'FORWARDED_ALLOW_IPS': '127.0.0.1',
-    'SATGPT_AGENT_TASKS': '128',
+    'SATGPT_AGENT_TASKS': '128', 'SATGPT_CHAT_STORAGE': 'auto',
     'SATGPT_AGENT_RESIDENT_SESSIONS': '128', 'SATGPT_AGENT_DEADLINE_SECONDS': '7200',
     'SATGPT_GEE_WORKERS': '16', 'SATGPT_GEE_QUEUE_LIMIT': '128', 'SATGPT_COOKIE_SECURE': 'false',
     'SATGPT_HEAVY_CONCURRENCY': '5', 'SATGPT_HEAVY_QUEUE_TIMEOUT_SECONDS': '30',
@@ -82,6 +82,8 @@ def validate_config(component='all'):
         invalid('AGENT_PORT/FRONTEND_PORT', 'must use distinct ports')
     if component in {'all', 'backend', 'basic', 'harness'}:
         integer('AGENT_WORKERS', 1, 1)
+        if os.getenv('SATGPT_CHAT_STORAGE', 'auto') not in {'auto', 'postgresql'}:
+            invalid('SATGPT_CHAT_STORAGE', 'must be auto or postgresql')
     for name in ('AGENT_HOST', 'FRONTEND_HOST', 'SATGPT_SERVICE_HOST'):
         if not re.fullmatch(r'[a-zA-Z0-9.:[\]_-]+', required_env(name)):
             invalid(name, 'must be a host name or IP address')
@@ -136,6 +138,29 @@ def validate_config(component='all'):
         required_env('REACT_APP_MAPBOX_STYLE_URL')
 
 
+def start_local_postgres():
+    """Optional private Windows cluster. External services never need this setting."""
+    directory = os.getenv('SATGPT_LOCAL_PG_ROOT')
+    if not directory or os.name != 'nt' or os.getenv('SATGPT_CHAT_STORAGE') != 'postgresql':
+        return
+    import subprocess
+    root = Path(directory).resolve(strict=True)
+    ctl = root / 'pgsql' / 'bin' / 'pg_ctl.exe'
+    data = root / 'data'
+    # Do not propagate the project environment or credentials into the database process.
+    env = {k:v for k,v in os.environ.items() if k.upper() in {
+        'PATH','SYSTEMROOT','WINDIR','COMSPEC','TEMP','TMP','USERPROFILE','APPDATA','LOCALAPPDATA','SYSTEMDRIVE'}}
+    def control(*args):
+        return subprocess.run([str(ctl), '-D', str(data), *args], cwd=root, env=env,
+                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              creationflags=subprocess.CREATE_NO_WINDOW, timeout=40).returncode
+    status = control('status')
+    if status == 3:
+        status = control('-w', '-t', '30', '-l', str(root / 'postgres.log'), 'start')
+    if status:
+        raise RuntimeError('Local PostgreSQL unavailable. Check the private cluster log.')
+
+
 def main(argv=None):
     import argparse
     parser = argparse.ArgumentParser(description='Validate configuration or launch a SatGPT API')
@@ -153,6 +178,7 @@ def main(argv=None):
         return
     if os.getenv('HARNESS_PORT') or os.getenv('HARNESS_HOST'):
         warnings.warn('HARNESS_PORT/HARNESS_HOST are ignored; both modules use AGENT_PORT/AGENT_HOST.', FutureWarning)
+    start_local_postgres()
     import uvicorn
     # app_dir is Uvicorn's standard import-root option; no module-specific sys.path edits.
     uvicorn.run('satgpt_backend:app', app_dir=str(PROJECT_ROOT),

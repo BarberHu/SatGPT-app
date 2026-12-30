@@ -1,4 +1,6 @@
+import { workspaceStorage, BASEMAP_KEY } from '../workspace/storage.js';
 import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Content, InlineAlert } from '@react-spectrum/s2';
 import MapScale from './MapScale';
 import { MapService } from './mapService';
 import { mapOptions } from './config';
@@ -10,7 +12,7 @@ const basemaps = mapOptions.basemaps || [];
 export function readWorkspaceView() {
   for (const key of [VIEW_KEY, 'satgpt:harness:map-view:v1']) {
     try {
-      const value = JSON.parse(localStorage.getItem(key));
+      const value = JSON.parse(workspaceStorage().getItem(key));
       if (!Array.isArray(value?.center) || value.center.length !== 2 || !value.center.every(Number.isFinite)
         || Math.abs(value.center[0]) > 180 || Math.abs(value.center[1]) > 85
         || !Number.isFinite(value.zoom) || value.zoom < 0 || value.zoom > 24) continue;
@@ -21,8 +23,14 @@ export function readWorkspaceView() {
   }
   return undefined;
 }
+function camera(view) {
+  if (!view?.center) return null;
+  const [longitude, latitude] = view.center;
+  return { center: [longitude < -180 || longitude > 180 ? ((longitude % 360 + 540) % 360) - 180 : longitude,
+    Math.max(-85, Math.min(85, latitude))], zoom: view.zoom, bearing: view.bearing, pitch: view.pitch };
+}
 function saveView(view) {
-  try { localStorage.setItem(VIEW_KEY, JSON.stringify({ center: view.center, zoom: view.zoom, bearing: view.bearing, pitch: view.pitch })); }
+  try { workspaceStorage().setItem(VIEW_KEY, JSON.stringify(camera(view))); }
   catch { /* The live view remains available without storage. */ }
 }
 export function useSharedMap() {
@@ -43,7 +51,13 @@ export function SharedMapProvider({ mode, children }) {
   const [styleRevision, setStyleRevision] = useState(0);
   const [visible, setVisible] = useState(false);
   const [error, setError] = useState('');
-  const [basemapId, setBasemapId] = useState(basemaps[0]?.id);
+  const [initialBasemap] = useState(() => {
+    try {
+      const saved = workspaceStorage()?.getItem(BASEMAP_KEY);
+      return basemaps.find(option => option.id === saved) || basemaps[0];
+    } catch { return basemaps[0]; }
+  });
+  const [basemapId, setBasemapId] = useState(initialBasemap?.id);
   const [basemapSwitching, setBasemapSwitching] = useState(false);
   const [basemapError, setBasemapError] = useState('');
   if (currentMode.current !== mode) { currentMode.current = mode; epoch.current++; }
@@ -53,10 +67,19 @@ export function SharedMapProvider({ mode, children }) {
     let disposed = false, map, stopView, stopReady;
     import('./mapboxAdapter').then(({ MapboxAdapter }) => {
       if (disposed) return;
-      const engine = new MapboxAdapter(container.current, { ...mapOptions, initialView: readWorkspaceView() });
+      const engine = new MapboxAdapter(container.current, { ...mapOptions, ...initialBasemap, initialView: readWorkspaceView() });
       map = new MapService(engine); map.setMode(currentMode.current);
       instance.current = map; setService(map);
-      stopView = map.subscribeView(saveView);
+      // Mapbox also fires moveend on resize. Never claim a new session's camera on initial layout.
+      let previous = camera(map.getCurrentView?.());
+      stopView = map.subscribeView(view => {
+        const next = camera(view);
+        if (!next) return;
+        const values = v => [...v.center, v.zoom, v.bearing ?? 0, v.pitch ?? 0];
+        if (previous && values(previous).every((n, i) => Math.abs(n - values(next)[i]) < 1e-7)) return;
+        previous = next;
+        saveView(view);
+      });
       stopReady = map.subscribeReady(() => {
         setReady(true);
         setStyleRevision(revision => revision + 1);
@@ -119,7 +142,10 @@ export function SharedMapProvider({ mode, children }) {
         hideAdministrativeBoundaries: option.hideAdministrativeBoundaries,
         hideRoads: option.hideRoads,
       });
-      if (instance.current === map) setBasemapId(id);
+      if (instance.current === map) {
+        setBasemapId(id);
+        try { workspaceStorage()?.setItem(BASEMAP_KEY, id); } catch { /* Live map is still usable. */ }
+      }
     } catch {
       if (instance.current === map) setBasemapError('Unable to switch basemaps. Please try again.');
     } finally {
@@ -141,8 +167,11 @@ export function SharedMapSurface() {
   return <div ref={map.surface} className="satgpt-map-surface" aria-label="Shared map workspace">
     <div ref={map.container} id="satgpt-map" className="satgpt-map-canvas" aria-label="Map" />
     <div className="satgpt-shared-scale"><MapScale map={map} /></div>
-    {!map.configured ? <div className="satgpt-map-status" role="alert">Set the Mapbox public token and basemap style in the root .env file.</div> : null}
-    {map.error ? <div className="satgpt-map-status" role="status">{map.error}</div> : null}
+    {(!map.configured || map.error) && <div className="satgpt-map-status">
+      <InlineAlert variant="notice" fillStyle="subtleFill">
+        <Content>{map.error || 'Set the Mapbox public token and basemap style in the root .env file.'}</Content>
+      </InlineAlert>
+    </div>}
   </div>;
 }
 export function SharedMapViewport({ active = true, className = '', children }) {

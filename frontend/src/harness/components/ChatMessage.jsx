@@ -1,3 +1,4 @@
+import { Avatar } from '@react-spectrum/s2';
 import React from 'react';
 import AreaControls from '../../aoi/AreaControls';
 import { publicPath } from '../../utils/publicPath.js';
@@ -28,7 +29,7 @@ export default function ChatMessage({ message, reconnecting, onFocusLayer }) {
     </div> : <>
       <RunTimeline rows={message.timeline} run={message.run} pending={message.pending} reconnecting={reconnecting}
         assistantLabel={<>
-          <img className="agent-assistant-avatar" src={publicPath('/assets/images/satgpt-avatar.png')} width="22" height="22" alt="" aria-hidden="true" />
+          <Avatar UNSAFE_className="agent-assistant-avatar" src={publicPath('/assets/images/satgpt-avatar.png')} size={24} alt="" />
           <span>SatGPT</span>
         </>} />
       {message.replyParts?.map(part => <div key={part.id} className="agent-reply-part" data-event-id={part.id}>

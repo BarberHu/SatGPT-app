@@ -216,7 +216,7 @@ class UnifiedBackendTests(unittest.TestCase):
     def test_routes_and_schemas_preserve_each_module(self):
         unified = backend.app.openapi()['paths']
         expected_paths = set()
-        for module in (basic, harness):
+        for module in (basic, harness, backend.workspace_api):
             schema = get_openapi(title='Module router', version='1', routes=module.router.routes)
             for path, methods in schema['paths'].items():
                 self.assertNotIn(path, expected_paths, f'Business route conflict: {path}')
@@ -280,7 +280,7 @@ class UnifiedBackendTests(unittest.TestCase):
 class EnvironmentTests(unittest.TestCase):
     def test_only_unified_entry_point_owns_a_fastapi_application(self):
         self.assertIsInstance(backend.app, FastAPI)
-        for module in (basic, harness):
+        for module in (basic, harness, backend.workspace_api):
             self.assertFalse(any(isinstance(value, FastAPI) for value in vars(module).values()),
                              f'{module.__name__} must export routes without creating an application')
 

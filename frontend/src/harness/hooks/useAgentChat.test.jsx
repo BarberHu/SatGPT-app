@@ -1,23 +1,11 @@
-const assert = require('node:assert/strict');
-const { test } = require('node:test');
-require('sucrase/register');
-const path = require('node:path');
-const Module = require('node:module');
-const resolveFilename = Module._resolveFilename;
-Module._resolveFilename = function (request, ...args) {
-  return resolveFilename.call(this, request.startsWith('@/') ? path.resolve(__dirname, '../..', request.slice(2)) : request, ...args);
-};
-const { JSDOM } = require('jsdom');
-const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'http://localhost' });
-globalThis.window = dom.window;
-globalThis.document = dom.window.document;
-globalThis.HTMLElement = dom.window.HTMLElement;
-globalThis.IS_REACT_ACT_ENVIRONMENT = true;
-const React = require('react');
-const { createRoot } = require('react-dom/client');
-const { chatApi } = require('../chatApi');
-const { useAgentChat } = require('./useAgentChat');
-const Composer = require('../components/Composer').default;
+import assert from 'node:assert/strict';
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { chatApi } from '../chatApi';
+import { useAgentChat } from './useAgentChat';
+import Composer from '../components/Composer';
+
+vi.mock('../chatApi', async importOriginal => ({ ...await importOriginal(), chatApi: {} }));
 
 const deferred = () => {
   let resolve, reject;
@@ -61,7 +49,8 @@ test('running chats switch independently; Stop works without SSE and stale repli
       mapReady: false, stopDisabled: chat.loading,
     });
   }
-  const node = document.getElementById('root');
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+  const node = document.body.appendChild(document.createElement('div'));
   const root = createRoot(node);
   const emit = async (source, id, status, text = '') => React.act(async () => source.onmessage({ data: JSON.stringify({
     id, task_id: source.id, type: 'snapshot', task: { id: source.id, status,
@@ -147,7 +136,7 @@ test('running chats switch independently; Stop works without SSE and stale repli
     assert.equal(chat.items.at(-1).id, 'job-one-stopped');
   } finally {
     await React.act(async () => root.unmount());
-    dom.window.close();
+    node.remove();
     delete globalThis.IS_REACT_ACT_ENVIRONMENT;
   }
 });

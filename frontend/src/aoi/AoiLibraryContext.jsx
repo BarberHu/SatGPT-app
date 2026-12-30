@@ -1,11 +1,13 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { onServer } from '../workspace/storage.js';
+import { serverRepository } from './serverRepository.js';
 import { AOI_NOTICE_KEY, aoiRepository } from './repository.js';
 
 const unavailable = { records: [], ready: false, error: 'Local area storage is unavailable.', reload: async () => {} };
 const Context = createContext(unavailable);
 export const useAoiLibrary = () => useContext(Context);
 
-export function AoiLibraryProvider({ children, repository = aoiRepository }) {
+export function AoiLibraryProvider({ children, repository = onServer() ? serverRepository : aoiRepository }) {
   const [records, setRecords] = useState([]), [ready, setReady] = useState(false), [error, setError] = useState('');
   const [migrationError, setMigrationError] = useState('');
   const alive = useRef(false), version = useRef(0);
@@ -20,7 +22,7 @@ export function AoiLibraryProvider({ children, repository = aoiRepository }) {
   useEffect(() => {
     alive.current = true;
     (async () => {
-      if (!await reload()) return;
+      if (!await reload() || !repository.migrate) return;
       try {
         const result = await repository.migrate();
         await reload();
@@ -37,11 +39,12 @@ export function AoiLibraryProvider({ children, repository = aoiRepository }) {
   };
   const retry = async () => {
     if (!await reload()) throw new Error('Saved areas could not be read. Original data has been kept.');
+    if (!repository.migrate) return;
     try {
       const result = await repository.migrate(); await reload();
       if (alive.current) setMigrationError(result.invalid ? `${result.invalid} legacy area(s) could not be imported. Original data has been kept.` : '');
     } catch (cause) { if (alive.current) setMigrationError('Area migration could not finish. Original data has been kept. Retry migration.'); throw cause; }
   };
-  return <Context.Provider value={{ records, ready, error: error || migrationError, reload, retry,
+  return <Context.Provider value={{ server: repository === serverRepository, records, ready, error: error || migrationError, reload, retry,
     save: (...args) => mutate('save', ...args), remove: record => mutate('remove', record), restore: record => mutate('restore', record) }}>{children}</Context.Provider>;
 }

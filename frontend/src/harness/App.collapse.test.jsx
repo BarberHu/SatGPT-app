@@ -19,7 +19,6 @@ vi.mock('../repositories/businessLayerRepository', async original => ({
 }));
 
 let node, root, media, listeners, sources, messages, activeTask, fetcher, rect;
-const flush = () => act(async () => new Promise(resolve => setTimeout(resolve, 30)));
 const button = label => node.querySelector(`button[aria-label="${label}"]`);
 const click = async element => act(async () => element.click());
 const changeNarrow = async narrow => act(async () => {
@@ -33,7 +32,8 @@ const setDraft = async text => act(async () => {
 });
 async function mount() {
   await act(async () => root.render(<ModeRoot />));
-  for (let i = 0; i < 50 && !button('Collapse conversation panel'); i++) await flush();
+  // Wait for the lazy Agent bundle itself, including its shared Spectrum imports.
+  await act(async () => { await vi.dynamicImportSettled(); });
   expect(button('Collapse conversation panel')).not.toBeNull();
 }
 
@@ -42,9 +42,13 @@ beforeEach(() => {
   sessionStorage.clear(); localStorage.clear(); sessionStorage.setItem('satgpt:mode', 'agent');
   FakeMap.instances = []; sources = []; listeners = new Set(); activeTask = null;
   messages = [{ id: 'question', role: 'user', content: 'Existing question', job_id: 'job' }];
-  media = { matches: false, addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn) };
+  media = {
+    matches: false,
+    addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn),
+    addListener: fn => listeners.add(fn), removeListener: fn => listeners.delete(fn),
+  };
   vi.stubGlobal('matchMedia', () => media);
-  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('EventSource', class { constructor() { this.close = vi.fn(); sources.push(this); } });
   fetcher = vi.fn(async url => ({ ok: true, json: async () => url.endsWith('/conversations')
     ? { conversations: [{ id: 'webgis-fold', title: 'Existing question', task_status: activeTask ? 'running' : null }] }
@@ -61,43 +65,46 @@ afterEach(async () => {
   delete globalThis.IS_REACT_ACT_ENVIRONMENT;
 });
 
-test('panel title control hides the whole conversation and restores the same split, draft, history and map', async () => {
+test('panel title control hides the whole conversation and restores the same width, draft and map', async () => {
   await mount();
-  const panel = node.querySelector('.agent-chat-panel'), handle = node.querySelector('.agent-resize-handle');
+  const panel = node.querySelector('.agent-chat-panel'), handle = panel.querySelector('.workspace-width-handle');
   const input = node.querySelector('textarea'), canvas = node.querySelector('canvas'), raw = FakeMap.instances[0];
   await setDraft('Retained draft');
-  const split = panel.style.flexGrow;
-  expect(Number(split)).toBe(38);
+  expect(handle.getAttribute('aria-valuenow')).toBe('480');
+  expect(panel.contains(node.querySelector('.agent-map-workspace'))).toBe(false);
   expect(node.querySelector('.satgpt-topbar [aria-label="Collapse conversation panel"]')).toBeNull();
   expect(node.querySelector('.agent-conversation-header h2').textContent).toBe('Existing question');
   await click(button('Collapse conversation panel'));
-  expect(panel.hidden).toBe(true); expect(handle.hidden).toBe(true);
+  expect(panel.hidden).toBe(true); expect(handle.closest('[hidden]')).toBe(panel);
   expect(node.querySelector('.agent-history')).toBeNull();
   expect(node.querySelector('.harness-shell').dataset.chatCollapsed).toBe('true');
   const reopen = button('Open conversation panel');
   expect(reopen.getAttribute('aria-expanded')).toBe('false');
   expect(document.activeElement).toBe(reopen);
   await click(reopen);
-  expect(panel.hidden).toBe(false); expect(handle.hidden).toBe(false);
-  expect(panel.style.flexGrow).toBe(split);
+  expect(panel.hidden).toBe(false); expect(handle.closest('[hidden]')).toBeNull();
+  expect(handle.getAttribute('aria-valuenow')).toBe('480');
   expect(node.querySelector('textarea')).toBe(input); expect(input.value).toBe('Retained draft');
-  expect(node.querySelector('.agent-history')).not.toBeNull();
+  expect(node.querySelector('.agent-history')).toBeNull();
   expect(button('Collapse conversation panel').getAttribute('aria-expanded')).toBe('true');
   expect(node.querySelector('canvas')).toBe(canvas); expect(FakeMap.instances).toHaveLength(1);
   expect(raw.remove).not.toHaveBeenCalled(); expect(raw.fitBounds).not.toHaveBeenCalled();
   expect(fetcher.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(0);
 });
 
-test('independent history preference survives full folding and mode switches', async () => {
+test('history opens inside the same panel and folding survives mode switches', async () => {
   await mount();
-  const history = button('Collapse conversation history');
+  await click(button('Open conversation history'));
+  expect(node.querySelector('.agent-chat-panel .agent-history')).not.toBeNull();
+  expect(node.querySelector('.agent-chat').hidden).toBe(true);
+  const history = button('Close conversation history');
   await click(history);
   expect(node.querySelector('.agent-history')).toBeNull();
   expect(document.activeElement).toBe(node.querySelector('.agent-conversation-header [aria-label="Open conversation history"]'));
   expect(node.querySelector('.agent-chat-panel').hidden).toBe(false);
   await click(button('Collapse conversation panel'));
   await click(node.querySelector('[data-mode="basic"][role="tab"]'));
-  expect(button('Open conversation panel').closest('[hidden]')).not.toBeNull();
+  expect(button('Open conversation panel').closest('[inert]')).not.toBeNull();
   await click(node.querySelector('[data-mode="agent"][role="tab"]'));
   expect(node.querySelector('.agent-chat-panel').hidden).toBe(true);
   await click(button('Open conversation panel'));
@@ -105,7 +112,7 @@ test('independent history preference survives full folding and mode switches', a
   expect(node.querySelector('.agent-conversation-header [aria-label="Open conversation history"]').getAttribute('aria-expanded')).toBe('false');
   await click(node.querySelector('.agent-conversation-header [aria-label="Open conversation history"]'));
   expect(node.querySelector('.agent-history')).not.toBeNull();
-  expect(document.activeElement).toBe(button('Collapse conversation history'));
+  expect(document.activeElement).toBe(button('Close conversation history'));
 });
 
 test('folded conversations keep SSE and layers, and mark completion read only after reopening', async () => {
@@ -137,16 +144,58 @@ test('narrow Chat, Map and history stay reachable and returning to desktop resto
   await changeNarrow(true);
   expect(button('Open conversation panel')).toBeNull();
   expect(node.querySelector('.agent-chat-panel').hidden).toBe(false);
-  await click(node.querySelector('.agent-mobile-tabs button[aria-pressed="false"]'));
-  expect(node.querySelector('.harness-shell').dataset.mobileView).toBe('map');
-  await click(node.querySelector('.agent-mobile-tabs button[aria-pressed="false"]'));
-  await click(node.querySelector('.agent-mobile-tabs [aria-label="Open conversation history"]'));
-  expect(document.querySelector('.agent-history-dialog .agent-conversation').textContent).toBe('Existing question');
+  const map = node.querySelector('.agent-map-workspace');
+  await click(button('Collapse conversation panel'));
+  expect(node.querySelector('.agent-chat-panel').hidden).toBe(true);
+  expect(map.closest('[hidden]')).toBeNull();
+  await click(button('Open conversation panel'));
+  await click(button('Open conversation history'));
+  expect(node.querySelector('.agent-chat-panel .agent-conversation').textContent).toBe('Existing question');
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  await click(button('Close conversation history'));
   await changeNarrow(false);
-  expect(document.querySelector('.agent-history-dialog')).toBeNull();
   expect(node.querySelector('.agent-chat-panel').hidden).toBe(true);
   await click(button('Open conversation panel'));
   expect(node.querySelector('textarea').value).toBe('Draft across breakpoints');
-  expect(node.querySelector('.agent-history')).not.toBeNull();
+  expect(node.querySelector('.agent-map-workspace')).toBe(map);
   expect(FakeMap.instances).toHaveLength(1);
+});
+
+test('keyboard resizing respects limits and restores a preferred width without moving the map', async () => {
+  await mount();
+  const handle = node.querySelector('.agent-chat-panel [role="separator"][aria-valuenow]');
+  const key = key => act(async () => handle.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+  const width = () => Number(handle.getAttribute('aria-valuenow'));
+  const raw = FakeMap.instances[0];
+  const surface = node.querySelector('.satgpt-map-surface');
+  const box = surface.style.cssText;
+  await key('Home'); await key('ArrowLeft');
+  expect(width()).toBe(360);
+  await key('End'); await key('ArrowRight');
+  expect(width()).toBe(Number(handle.getAttribute('aria-valuemax')));
+  await key('Enter'); await key('ArrowRight');
+  expect(width()).toBe(490);
+  await click(button('Collapse conversation panel'));
+  await click(button('Open conversation panel'));
+  expect(width()).toBe(490);
+  expect(surface.style.cssText).toBe(box);
+  expect(raw.fitBounds).not.toHaveBeenCalled();
+  expect(raw.easeTo).not.toHaveBeenCalled();
+  expect(FakeMap.instances).toHaveLength(1);
+});
+
+test('Escape steps back from history before folding the panel and retaining its draft', async () => {
+  await mount();
+  await setDraft('Test keep draft');
+  const escape = target => act(async () => target.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+  await click(button('Open conversation history'));
+  await escape(button('Close conversation history'));
+  expect(node.querySelector('.agent-history')).toBeNull();
+  await escape(node.querySelector('textarea'));
+  expect(node.querySelector('.agent-chat-panel').hidden).toBe(false);
+  await escape(button('Collapse conversation panel'));
+  expect(node.querySelector('.agent-chat-panel').hidden).toBe(true);
+  await click(button('Open conversation panel'));
+  expect(node.querySelector('textarea').value).toBe('Test keep draft');
 });

@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.applications import Starlette
@@ -74,7 +74,8 @@ def api_errors():
 def health(request: Request):
     controller = getattr(request.app.state, 'controller', None)
     return {'status': 'ok' if controller is not None and controller.healthy else 'degraded',
-            'engine': 'deepseek-harness', 'gee_project_configured': bool(os.getenv('GEE_PROJECT_ID')),
+            'engine': 'deepseek-harness', 'storage': controller.store.backend if controller else None,
+            'gee_project_configured': bool(os.getenv('GEE_PROJECT_ID')),
             'model_key_configured': model_key_configured(),
             'gee_authentication': 'not_checked', 'model_authentication': 'not_checked'}
 
@@ -98,6 +99,14 @@ def conversation(request: Request, owner: Owner):
 @router.get('/api/harness/conversations')
 def list_conversations(request: Request, owner: Owner):
     return {'conversations': request.app.state.controller.list_conversations(owner)}
+
+
+@router.get('/api/harness/conversations/{conversation_id}/messages')
+def list_messages(conversation_id: str, request: Request, owner: Owner,
+                  before: int | None = Query(None, ge=1, le=9223372036854775807),
+                  limit: int = Query(50, ge=1, le=100)):
+    with api_errors():
+        return request.app.state.controller.message_page(owner, conversation_id, before, limit)
 
 
 @router.delete('/api/harness/conversations/{conversation_id}')
@@ -176,6 +185,15 @@ async def task_events(task_id: str, request: Request, owner: Owner):
                 yield ': keep-alive\n\n'
 
     return StreamingResponse(events(), media_type='text/event-stream', headers={'X-Accel-Buffering': 'no'})
+
+
+@router.get('/api/harness/conversations/{conversation_id}/tasks/{task_id}/artifacts')
+def task_artifacts(conversation_id: str, task_id: str, request: Request, owner: Owner):
+    with api_errors():
+        store = request.app.state.controller.store
+        if store.backend != 'postgresql':
+            raise FileNotFoundError('No PostgreSQL artifact catalog')
+        return {'artifacts': store.artifact_list(owner, conversation_id, task_id)}
 
 
 @router.get('/api/previews/{conversation_id}/{task_id}/{filename}')

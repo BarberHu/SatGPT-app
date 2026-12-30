@@ -12,7 +12,7 @@ vi.mock('../repositories/businessLayerRepository',async original=>({...await ori
 test('an actual Agent SSE subscription survives repeated business switches and settles one answer with preview without creating a task again',async()=>{
  globalThis.IS_REACT_ACT_ENVIRONMENT=true;sessionStorage.clear();FakeMap.instances=[];
  const sources=[];class Source{constructor(){this.close=vi.fn();sources.push(this);}}
- vi.stubGlobal('EventSource',Source);vi.stubGlobal('ResizeObserver',class{observe(){}disconnect(){}});
+ vi.stubGlobal('EventSource',Source);vi.stubGlobal('ResizeObserver',class{observe(){}unobserve(){}disconnect(){}});
  let active='job';let messages=[{id:'user',role:'user',job_id:'job',content:'question'}];
  const fetcher=vi.fn(async url=>({ok:true,json:async()=>url.endsWith('/conversations')?{conversations:[{id:'webgis-test',title:'question'}]}:{conversation_id:'webgis-test',messages,active_task:active}}));
  vi.stubGlobal('fetch',fetcher);
@@ -21,7 +21,9 @@ test('an actual Agent SSE subscription survives repeated business switches and s
  const select=mode=>act(async()=>node.querySelector(`[role=tab][data-mode=${mode}]`).click());
  const emit=(id,type,data)=>act(async()=>sources[0].onmessage({data:JSON.stringify({id,type,task_id:'job',conversation_id:'webgis-test',...data})}));
  try{
-  await act(async()=>root.render(<ModeRoot/>));await select('agent');for(let i=0;i<30&&!sources.length;i++)await flush();
+  await act(async()=>root.render(<ModeRoot/>));await select('agent');
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await flush();
   expect(sources).toHaveLength(1);
   await emit(0,'snapshot',{task:{id:'job',status:'running',timeline:[]},answer:null});
   await emit(1,'answer.start',{answer:{attempt_id:'a',text:'',status:'streaming'}});

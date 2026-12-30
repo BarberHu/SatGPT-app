@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import react from '@vitejs/plugin-react';
+import macros from 'unplugin-parcel-macros';
 import { defineConfig } from 'vite';
 
 const frontendRoot = path.dirname(fileURLToPath(import.meta.url));
@@ -51,7 +52,9 @@ export default defineConfig(({ mode }) => {
   return {
     root: frontendRoot,
     base,
-    plugins: [react(), productionEntry],
+    plugins: [macros.vite(), react(), productionEntry],
+    // This macro is a Node-only build input. Vite must not prebundle it for the browser.
+    optimizeDeps: { exclude: ['@react-spectrum/s2/style'] },
     envDir: false,
     envPrefix: [],
     define: { ...config.publicConfig(env), __SATGPT_BASE_PATH__: JSON.stringify(base) },
@@ -75,6 +78,14 @@ export default defineConfig(({ mode }) => {
       sourcemap: String(env.GENERATE_SOURCEMAP).toLowerCase() === 'true',
       target: 'es2018',
       chunkSizeWarningLimit: 1000,
+      rollupOptions: {
+        output: {
+          // The Agent chunk is lazy. Keep S2's atomic rules in the same order in both modes.
+          manualChunks(id) {
+            if (/macro-.*\.css$/.test(id) || /@react-spectrum\/s2\/.*\.css$/.test(id)) return 's2-styles';
+          },
+        },
+      },
     },
   };
 });

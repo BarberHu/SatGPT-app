@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useCallback } from 'react';
+import { useEffect, useRef, useCallback, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useAppContext } from '../../context/AppContext';
 import { buildAoiFromGridSelection } from '../../utils/aoi';
 import { getOriginalFishnetRing, loadFishnetData } from '../../utils/fishnetSelection';
@@ -6,33 +7,19 @@ import { bindMapEvents, removeMapLayerAndSource } from '../../utils/mapLifecycle
 
 const AOI_SOURCE_ID = 'analysis-aoi';
 const AOI_LAYER_IDS = ['analysis-aoi-fill', 'analysis-aoi-outline'];
-function BasicMapController({ map, styleRevision = 0 }) {
+function BasicMapController({ map, styleRevision = 0, children }) {
   const mapRef = useRef(map);
-  const utilityControlRef = useRef(null);
-  const gridClickButtonRef = useRef(null);
+  const [controlHost, setControlHost] = useState(null);
   const lastFittedAoiRef = useRef(null);
   const gridClickEnabledRef = useRef(false);
   const {
     setMapInstance, setSelectedGridCords, setSelectedAOI, selectedAOI,
-    gridClickEnabled, setGridClickEnabled, aoiOutlineVisible, setWarning,
+    gridClickEnabled, aoiOutlineVisible, setWarning,
     is3DEnabled, isBuildingsEnabled,
   } = useAppContext();
 
   useEffect(() => {
     gridClickEnabledRef.current = gridClickEnabled;
-  }, [gridClickEnabled]);
-
-  useEffect(() => {
-    const button = gridClickButtonRef.current;
-    if (!button) {
-      return;
-    }
-
-    button.classList.toggle('active', gridClickEnabled);
-    button.setAttribute('aria-pressed', String(gridClickEnabled));
-    button.title = gridClickEnabled
-      ? 'Click a grid cell to select a study area. Toggle off to hide the grid and selected boundary.'
-      : 'Toggle on to show the grid and enable selection.';
   }, [gridClickEnabled]);
 
   useEffect(() => {
@@ -161,57 +148,19 @@ function BasicMapController({ map, styleRevision = 0 }) {
 
   const initializeLoadedMap = useCallback((map) => {
     setMapInstance(map);
-    let utilityContainer = null;
-    const utilityControl = {
-      onAdd() {
-        const container = document.createElement('div');
-        utilityContainer = container;
-        container.className = 'mapboxgl-ctrl mapboxgl-ctrl-group satgpt-map-utility-group';
-
-        const gridButton = document.createElement('button');
-        gridButton.type = 'button';
-        gridButton.className = 'satgpt-map-toggle-btn';
-        gridButton.innerHTML = '<i class="fa fa-crosshairs" aria-hidden="true"></i>';
-        gridButton.setAttribute('aria-label', 'Toggle grid selection');
-        gridButton.setAttribute('title', 'Toggle grid selection');
-        gridButton.onclick = (event) => {
-          event.preventDefault();
-          event.stopPropagation();
-
-          setGridClickEnabled((previous) => !previous);
-        };
-
-        gridButton.classList.toggle('active', gridClickEnabledRef.current);
-        gridButton.setAttribute('aria-pressed', String(gridClickEnabledRef.current));
-
-        container.appendChild(gridButton);
-        gridClickButtonRef.current = gridButton;
-        return container;
-      },
-      onRemove() {
-        const button = utilityContainer?.querySelector('button');
-        if (button) button.onclick = null;
-        if (gridClickButtonRef.current === button) gridClickButtonRef.current = null;
-        utilityContainer?.remove();
-        utilityContainer = null;
-      },
+    // Mapbox owns the host. The portal keeps the button in the workspace's React tree.
+    const host = document.createElement('div');
+    host.className = 'mapboxgl-ctrl satgpt-map-utility-group';
+    const control = {
+      onAdd() { setControlHost(host); return host; },
+      onRemove() { host.remove(); setControlHost(null); },
     };
-
-    map.addControl(utilityControl, 'top-right');
-    utilityControlRef.current = utilityControl;
+    map.addControl(control, 'top-right');
     return () => {
-      if (utilityControlRef.current === utilityControl) {
-        try {
-          map.removeControl(utilityControl);
-        } catch {
-          // The map may already be tearing down its controls.
-        }
-        utilityControlRef.current = null;
-      }
+      map.removeControl(control);
       setMapInstance(null);
     };
-  }, [setGridClickEnabled, setMapInstance]);
-
+  }, [setMapInstance]);
   const handleMapStyleData = useCallback((map) => {
     window.requestAnimationFrame(() => reconcileLayerOrder(map));
   }, [reconcileLayerOrder]);
@@ -359,7 +308,7 @@ function BasicMapController({ map, styleRevision = 0 }) {
     }
   }, [displayedAoi, fitAoiBounds, reconcileLayerOrder, removeAoiLayers, styleRevision]);
 
-  return null;
+  return controlHost && children ? createPortal(children, controlHost) : null;
 }
 
 export default BasicMapController;

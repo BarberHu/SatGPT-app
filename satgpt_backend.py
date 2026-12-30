@@ -3,8 +3,10 @@ from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
 
 from basic import server as basic
+from database import workspace_api
 from harness.app import server as harness
 from harness.app.identity import PrivateRoutes
 
@@ -21,7 +23,14 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="SatGPT API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(PrivateRoutes)
 app.include_router(basic.router)
+app.include_router(workspace_api.router)
 app.include_router(harness.router)
+
+
+@app.exception_handler(SQLAlchemyError)
+async def database_unavailable(request, exception):
+    return JSONResponse({"detail": {"code": "database_unavailable", "message": "Task storage unavailable."}},
+                        status_code=503, headers={"Retry-After": "3", "Cache-Control": "private, no-store"})
 
 
 def component_status(request: Request) -> dict:

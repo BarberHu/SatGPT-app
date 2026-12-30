@@ -1,3 +1,4 @@
+import { workspaceStorage } from '../../workspace/storage.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useSharedMap } from '../../map/SharedMapContext';
 import { latestLayerBounds, messageLayerBounds } from '../map/viewState';
@@ -8,7 +9,7 @@ const choicesKey = id => `satgpt:harness:layers:${id}`;
 const thumbnailKey = (cid, id, version) => `${cid}:${id}:${version}`;
 function readLayerChoices(id) {
   try {
-    const saved = JSON.parse(localStorage.getItem(choicesKey(id)));
+    const saved = JSON.parse(workspaceStorage().getItem(choicesKey(id)));
     return { visibility: saved?.visibility || {}, removed: new Set(saved?.removed || []) };
   } catch { return { visibility: {}, removed: new Set() }; }
 }
@@ -105,11 +106,11 @@ export function useAgentMap(conversationId, messages) {
   const forgetConversation = id => {
     const scope = shared.service?.scope(`agent:${id}`);
     for (const layer of scope?.listLayers() || []) scope.removeLayer(layer.id);
-    try { localStorage.removeItem(choicesKey(id)); }
+    try { workspaceStorage().removeItem(choicesKey(id)); }
     catch { /* Deletion still succeeds when browser storage is unavailable. */ }
   };
   const persist = () => {
-    try { localStorage.setItem(choicesKey(choices.current.id), JSON.stringify({
+    try { workspaceStorage().setItem(choicesKey(choices.current.id), JSON.stringify({
       visibility: choices.current.visibility, removed: [...choices.current.removed],
     })); } catch { /* Map remains usable without browser storage. */ }
   };
@@ -136,6 +137,6 @@ export function useAgentMap(conversationId, messages) {
   const bounds = useCallback(() => shared.service?.getCurrentView().bounds, [shared.service]);
   return { ready: shared.ready, layers: layers.map(layer => ({ ...layer,
     ...thumbnails[thumbnailKey(conversationId, layer.id, layer.reloadVersion)],
-    reload: layerStatus[`${conversationId}:${layer.id}`] || {} })), error, configured: shared.configured,
+    reload: layerStatus[`${conversationId}:${layer.id}`] || {} })), error,
     toggleLayer, removeLayer, focusLayer, reloadLayer, bounds, prepareConversationChange, forgetConversation };
 }

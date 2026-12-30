@@ -1,4 +1,5 @@
 import React, { act } from 'react';
+import userEvent from '@testing-library/user-event';
 import { createRoot } from 'react-dom/client';
 import Composer from './Composer';
 import Markdown from './Markdown';
@@ -38,12 +39,61 @@ test('composer explains when a model offers only its default and still allows se
   await act(async () => root.render(<Composer value="Use the default" onSend={send} mapReady
     reasoning={{ model: 'Plain model', levels: [], status: 'ready' }} reasoningEffort="" onReasoningRetry={retry} />));
   await act(async () => node.querySelector('.agent-reasoning-trigger').click());
-  const panel = node.querySelector('.agent-reasoning-panel');
+  const panel = document.querySelector('.agent-reasoning-status');
   expect(panel.textContent).toBe('This model uses the server default.');
-  expect(panel.querySelector('button')).toBeNull();
+  expect(panel.getAttribute('aria-disabled')).toBe('true');
   await act(async () => node.querySelector('button[type=submit]').click());
   expect(send).toHaveBeenCalledTimes(1);
   expect(retry).not.toHaveBeenCalled();
+});
+
+test('clicking outside the reasoning menu dismisses it without changing the level or sending', async () => {
+  const onChange = vi.fn(), onSend = vi.fn();
+  await act(async () => root.render(<Composer value="Test draft" onSend={onSend} mapReady
+    reasoning={{ model: 'Test model', status: 'ready', levels: [{ id: 'low', name: 'Low' }] }}
+    reasoningEffort="low" onReasoningChange={onChange} />));
+  const trigger = node.querySelector('.agent-reasoning-trigger');
+  await act(async () => trigger.click());
+  expect(document.querySelectorAll('[role="menuitemradio"]')).toHaveLength(2);
+  await act(async () => userEvent.setup().click(document.body));
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(trigger.getAttribute('aria-expanded')).toBe('false');
+  expect(onChange).not.toHaveBeenCalled();
+  expect(onSend).not.toHaveBeenCalled();
+});
+
+test('the composer ignores legacy IME confirmation and rejects empty or pending submissions', async () => {
+  const onSend = vi.fn();
+  const render = (value, pending = false) => act(async () => root.render(
+    <Composer value={value} onChange={() => {}} onSend={onSend} pending={pending} mapReady />
+  ));
+  const enter = (keyCode = 13) => act(async () => node.querySelector('textarea').dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', keyCode, bubbles: true, cancelable: true })
+  ));
+  await render('Test IME');
+  await enter(229);
+  await render('  ');
+  await enter();
+  await render('Next draft', true);
+  await enter();
+  expect(onSend).not.toHaveBeenCalled();
+  await render('Next draft');
+  await enter();
+  expect(onSend).toHaveBeenCalledTimes(1);
+});
+
+test('the selected result opens in a named preview dialog and Escape closes it', async () => {
+  const { items } = chatViewModel([{ id: 'reply', role: 'assistant', content: 'Test result', previews: [
+    { name: 'First', url: '/first.png' }, { name: 'Second', url: '/second.png' },
+  ] }]);
+  await act(async () => root.render(<MessageList items={items} />));
+  await act(async () => node.querySelector('[aria-label="View Second"]').click());
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog.textContent).toContain('Second');
+  expect(dialog.querySelector('img[alt="Second"]').getAttribute('src')).toContain('/second.png');
+  expect(dialog.querySelector('img[alt="First"]')).toBeNull();
+  await act(async () => dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
 });
 
 test('composer shows the current analysis area and prevents sending during edits', async () => {
@@ -96,7 +146,7 @@ test('message scrolling follows only near the bottom and offers an explicit jump
   await act(async () => root.render(<MessageList items={[item('second delta')]} onFocusLayer={() => {}} />));
   expect(scroll.scrollTop).toBe(200);
   expect(node.textContent).toContain('Jump to latest');
-  await act(async () => node.querySelector('.agent-jump').click());
+  await act(async () => node.querySelector('.agent-jump button').click());
   expect(scroll.scrollTop).toBe(2000);
   await act(async () => root.render(<MessageList items={[item('third delta')]} onFocusLayer={() => {}} />));
   expect(scroll.scrollTop).toBe(2000);
@@ -156,11 +206,11 @@ test('live reasoning is available on demand without covering the answer', async 
     pending: true, timeline: [{ id: 'r', kind: 'reasoning', text: 'thinking live', streaming: true }],
     steps: [], attachments: [], layers: [], streaming: true }} />));
   const panel = node.querySelector('[aria-label="Run timeline"]');
-  expect(panel.open).toBe(false);
+  expect((panel.querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
   expect(panel.contains(node.querySelector('.agent-markdown'))).toBe(false);
-  await act(async () => panel.querySelector(':scope > summary').click());
-  expect(panel.open).toBe(true);
+  await act(async () => panel.querySelector('button[aria-expanded]').click());
+  expect((panel.querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(true);
   expect(panel.textContent).toContain('thinking live');
-  expect(node.querySelector('[data-kind="reasoning"]').open).toBe(false);
+  expect((node.querySelector('[data-kind="reasoning"]').querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
   expect(node.querySelector('.agent-markdown').textContent).toBe('answer');
 });

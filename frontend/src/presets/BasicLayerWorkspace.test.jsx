@@ -1,5 +1,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
+import { within } from '@testing-library/dom';
+import userEvent from '@testing-library/user-event';
 import { test, vi, expect, beforeEach, afterEach } from 'vitest';
 import { AppProvider, useAppContext } from '../context/AppContext';
 import BasicLayerWorkspace from './BasicLayerWorkspace';
@@ -37,7 +39,9 @@ test('loads only on Apply, retains mixed themes, deduplicates and updates an exp
  await act(async()=>root.render(<AppProvider><Probe/></AppProvider>));await flush();expect(state.request).not.toHaveBeenCalled();
  await selectGrid();
  await click('Load layer');await flush();expect(state.request).toHaveBeenCalledTimes(1);
+ expect(node.textContent).toContain('Layer added to Current layers.');
  await click('Load layer');await flush();expect(state.request).toHaveBeenCalledTimes(1);
+ expect(node.textContent).toContain('This selection is already in Current layers.');
  await click('Landslide');await click('Slope Steepness');await click('Load layer');await flush();
  expect(node.querySelectorAll('.preset-layer-card')).toHaveLength(2);
  await click('Wildfire');expect(node.querySelectorAll('.preset-layer-card')).toHaveLength(2);
@@ -49,6 +53,24 @@ test('loads only on Apply, retains mixed themes, deduplicates and updates an exp
  expect(state.request).toHaveBeenCalledTimes(3);expect(node.querySelectorAll('.preset-layer-card')).toHaveLength(2);
  expect(state.request.mock.calls[2][0].aoi.geojson).toEqual(state.context.selectedAOI.geojson);
  expect(node.querySelectorAll('.preset-stale')).toHaveLength(1);
+});
+test('the year range is validated before a real Spectrum form submission', async () => {
+  const user = userEvent.setup();
+  await act(async () => root.render(<AppProvider><Probe /></AppProvider>));
+  await selectGrid();
+  const end = within(node).getByRole('textbox', { name: 'End year' });
+  await act(async () => { end.focus(); await user.keyboard('{ArrowDown}{Tab}'); });
+  await click('Load layer');
+  expect(node.textContent).toContain('Choose an ordered year range');
+  expect(state.request).not.toHaveBeenCalled();
+  const start = within(node).getByRole('textbox', { name: 'Start year' });
+  await act(async () => {
+    await user.clear(start);
+    await user.type(start, '2018');
+    await user.tab();
+  });
+  await click('Load layer');
+  expect(state.request.mock.calls[0][0].params).toEqual({ year_start: 2018, year_end: 2020 });
 });
 test('per-layer visibility, opacity, ordering, focus and removal use the shared scope',async()=>{
  await act(async()=>root.render(<AppProvider><Probe/></AppProvider>));await flush();
@@ -65,8 +87,9 @@ test('per-layer visibility, opacity, ordering, focus and removal use the shared 
  expect(card.querySelector('.preset-layer-details').hidden).toBe(true);
  await click('Details for Slope Steepness');
  expect(card.querySelectorAll('[aria-label="Locate layer"]')).toHaveLength(1);
- const slider=node.querySelector('[aria-label="Opacity for Slope Steepness"]');
- await act(async()=>{Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(slider,'0.35');slider.dispatchEvent(new Event('input',{bubbles:true}));});
+ const slider = within(card).getByRole('slider');
+ const user = userEvent.setup();
+ await act(async () => { slider.focus(); await user.keyboard('{ArrowLeft>9/}'); });
  expect(state.scope.setOpacity).toHaveBeenCalledWith(expect.any(String),.35);
  await click('Move down');expect(state.scope.setOrder.mock.lastCall[0]).toHaveLength(2);
  await click('Remove layer');expect(node.querySelectorAll('.preset-layer-card')).toHaveLength(1);expect(state.scope.removeLayer).toHaveBeenCalled();
@@ -100,6 +123,24 @@ test('the layer library has no study area tools and enables loading after grid s
   expect(state.request).not.toHaveBeenCalled();
 });
 
+test('the narrow library yields to the layer panel after loading each type of layer', async () => {
+  const matchMedia = window.matchMedia;
+  vi.stubGlobal('matchMedia', query => ({
+    ...matchMedia(query), matches: query === '(max-width: 760px)',
+  }));
+  await act(async () => root.render(<AppProvider><Probe /></AppProvider>));
+  await selectGrid();
+  for (const [index, action] of ['Load roads', 'Load buildings', 'Load layer'].entries()) {
+    await click('Open Layer library');
+    await click(action);
+    await flush();
+    expect(node.querySelector('.preset-library').hidden).toBe(true);
+    expect(node.querySelector('.workspace-layer-heading').getAttribute('aria-expanded')).toBe('true');
+    expect(node.querySelectorAll('.preset-layer-card')).toHaveLength(index + 1);
+  }
+  expect(state.request).toHaveBeenCalledOnce();
+});
+
 test('hazard themes switch the layer list without repeating their names as headings', async () => {
   await act(async () => root.render(<AppProvider><Probe /></AppProvider>));
   const library = node.querySelector('[aria-label="Layer library"]');
@@ -113,10 +154,14 @@ test('hazard themes switch the layer list without repeating their names as headi
 
   for (const [index, button] of themeButtons.entries()) {
     await act(async () => button.click());
-    expect(themeButtons.filter(theme => theme.getAttribute('aria-pressed') === 'true')).toEqual([button]);
+    expect(themeButtons.filter(theme => theme.getAttribute('aria-checked') === 'true')).toEqual([button]);
     expect([...library.querySelectorAll('.preset-list:first-of-type .preset-select strong')].map(title => title.textContent))
       .toEqual(expectedLayers[index]);
-    expect([...library.querySelectorAll('.preset-list h3')].map(title => title.textContent)).toEqual(['Context']);
+    expect([...library.querySelectorAll('.preset-list > h3')].map(title => title.textContent)).toEqual(['Context']);
+    if (index > 0) {
+      expect(library.querySelector('.is-selected .preset-select small').textContent).toContain('risk classification');
+      expect(within(library).getAllByText('Model-based index')).toHaveLength(1);
+    }
   }
 });
 
@@ -231,14 +276,15 @@ test('loads, toggles, and removes the selected grid road tiles without posting t
     });
     const card = roadCard(100);
     expect(card.textContent).toContain('Mapbox Streets v8');
-    const swatches = [...card.querySelectorAll('.preset-road-levels [aria-hidden="true"]')];
+    const checks = within(card).getByRole('group', { name: 'Road levels' });
+    const swatches = [...checks.querySelectorAll('.preset-road-swatch[aria-hidden="true"]')];
     expect(swatches.map(({ style }) => [
       style.getPropertyValue('--road-swatch-color'),
       style.getPropertyValue('--road-swatch-width'),
       style.getPropertyValue('--road-swatch-outline-color'),
       style.getPropertyValue('--road-swatch-outline-width'),
     ])).toEqual(ROAD_LEVELS.map(({ color, width, outlineWidth }) => [color, `${width}px`, ROAD_OUTLINE_COLOR, `${outlineWidth}px`]));
-    const [major, secondary, local] = card.querySelectorAll('input');
+    const [major, secondary, local] = within(checks).getAllByRole('checkbox');
     expect([major.checked, secondary.checked, local.checked]).toEqual([true, false, false]);
     await act(async () => { secondary.click(); local.click(); });
     expect(state.scope.setRoadLevels).toHaveBeenLastCalledWith('basic-road-network-1', ['major', 'secondary', 'local']);
@@ -344,4 +390,23 @@ test('a previous selection is restored and a new grid changes only subsequent re
   await click('Load layer');
   await flush();
   expect(state.request.mock.calls[1][0].aoi.source).toBe('fishnet');
+});
+
+test('folding the floating library retains the form, theme and grid without reloading', async () => {
+  await act(async () => root.render(<AppProvider><Probe /></AppProvider>));
+  await selectGrid();
+  await click('Wildfire');
+  const library = node.querySelector('.preset-library');
+  const selected = library.querySelector('[aria-checked="true"]');
+  expect(selected.textContent).toBe('Wildfire');
+  expect(library.querySelector('[role="separator"][aria-valuenow]').getAttribute('aria-valuenow')).toBe('356');
+  const grid = state.context.selectedAOI;
+  await click('Collapse Layer library');
+  expect(library.hidden).toBe(true);
+  expect(document.activeElement.getAttribute('aria-label')).toBe('Open Layer library');
+  await click('Open Layer library');
+  expect(library.hidden).toBe(false);
+  expect(library.querySelector('[aria-checked="true"]')).toBe(selected);
+  expect(state.context.selectedAOI).toBe(grid);
+  expect(state.request).not.toHaveBeenCalled();
 });

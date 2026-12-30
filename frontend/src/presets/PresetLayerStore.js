@@ -1,8 +1,9 @@
+import { workspaceStorage } from '../workspace/storage.js';
 import { PRESET_VERSION, presetById, validPresetParams } from '../config/presetLayerCatalog';
 import { normalizeGeoJSONGeometry, buildAoiFromGeoJSON } from '../utils/aoi';
 
 export const PRESET_STORAGE_KEY = 'satgpt:basic-presets:v1';
-const defaultStorage = () => { try { return globalThis.localStorage; } catch { return null; } };
+const defaultStorage = () => { try { return workspaceStorage(); } catch { return null; } };
 function canonical(value) {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map(key => [key, canonical(value[key])]));
@@ -45,11 +46,11 @@ export class PresetLayerStore {
     if (duplicate) return duplicate.id;
     const old = this.rows.find(row => row.id === replaceId);
     old?.controller?.abort();
-    const row = { id: old?.id || `preset-${++this.sequence}-${globalThis.crypto?.randomUUID?.() || Date.now()}`,
+    const row = { id: old?.id || saved.id || `preset-${++this.sequence}-${globalThis.crypto?.randomUUID?.() || Date.now()}`,
       presetId, aoi, params, requestKey, generation: Symbol(), status: 'queued', layer: null,
       visible: old?.visible ?? saved.visible !== false, opacity: old?.opacity ?? (Number.isFinite(saved.opacity) ? Math.min(1, Math.max(0, saved.opacity)) : 0.8), tileStatus: 'waiting' };
     this.rows = old ? this.rows.map(item => item === old ? row : item) : [row, ...this.rows];
-    this.emit(); this.pump(); return row.id;
+    this.emit(!saved.id); this.pump(); return row.id;
   }
   patch(id, patch) { this.rows = this.rows.map(row => row.id === id ? { ...row, ...patch } : row); this.emit('visible' in patch || 'opacity' in patch); }
   remove(id) { this.rows.find(row => row.id === id)?.controller?.abort(); this.rows = this.rows.filter(row => row.id !== id); this.emit(); }

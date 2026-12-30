@@ -2,9 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import json
 import re
 import sqlite3
+
+from sqlalchemy.exc import SQLAlchemyError
 
 from .gee_worker import thumbnail_recipe_path
 from .shared_runtime import RuntimeUnavailable
@@ -54,9 +55,9 @@ class LayerThumbnails:
         fields = controller._artifact_fields(owner, cid, job_id)
         thumbnail = None
         try:
-            with controller.store.connect() as db:
+            with controller.store.connect(owner=owner) as db:
                 row = controller.store.owned(db, owner, cid)
-                _, _, layer = controller._find_layer(json.loads(row['messages']), layer_id)
+                _, _, layer = controller._find_layer(controller.store.messages(db, row), layer_id)
                 if not self.matches(layer, version, ref) or controller.closed.is_set():
                     return
             payload = {**fields, 'thumbnail_ref': ref, 'analysis_context': {'task_id': job_id}}
@@ -65,14 +66,14 @@ class LayerThumbnails:
             if (isinstance(value, dict) and value.get('url') == f"{fields['artifact_url']}/{ref}.png"
                     and all(type(value.get(axis)) is int and value[axis] > 0 for axis in ('width', 'height'))):
                 thumbnail = {key: value[key] for key in ('url', 'width', 'height')}
-        except (OSError, ValueError, RuntimeUnavailable, sqlite3.Error):
+        except (OSError, ValueError, RuntimeUnavailable, sqlite3.Error, SQLAlchemyError):
             pass
         finally:
             accepted = False
             with controller.lock:
                 try:
                     accepted = self.finish(owner, cid, layer_id, version, ref, thumbnail)
-                except sqlite3.Error:
+                except (sqlite3.Error, SQLAlchemyError):
                     pass  # The status read resolves any pending record without a live job.
                 finally:
                     self.discard(thumbnail_recipe_path(fields['artifact_dir'], ref))
@@ -98,14 +99,14 @@ class LayerThumbnails:
     def finish(self, owner, cid, layer_id, version, ref, thumbnail):
         controller = self.controller
         try:
-            with controller.store.connect(write=True) as db:
+            with controller.store.connect(write=True, owner=owner) as db:
                 row = controller.store.owned(db, owner, cid)
-                messages = json.loads(row['messages'])
+                messages = controller.store.messages(db, row)
                 item, index, layer = controller._find_layer(messages, layer_id)
                 if not self.matches(layer, version, ref):
                     return False
                 self.apply(layer, thumbnail)
-                controller.store.save_messages(db, cid, messages, touch=False)
+                controller.store.save_layer_message(db, cid, item, messages, touch=False)
                 self.update_receipt(db, owner, item['job_id'], index, version, ref, thumbnail)
                 return True
         except FileNotFoundError:
@@ -122,9 +123,9 @@ class LayerThumbnails:
     def states(self, owner, cid, ids):
         controller = self.controller
         with controller.lock:
-            with controller.store.connect() as db:
+            with controller.store.connect(owner=owner) as db:
                 row = controller.store.owned(db, owner, cid)
-                messages = json.loads(row['messages'])
+                messages = controller.store.messages(db, row)
             result = []
             for layer_id in ids:
                 item, _, layer = controller._find_layer(messages, layer_id)

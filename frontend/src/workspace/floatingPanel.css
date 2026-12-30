@@ -1,0 +1,71 @@
+/* The map is a sibling of both mode panels. Only visible surfaces accept input. */
+.workspace-float, .workspace-float-opener {
+  position: absolute;
+  z-index: 8;
+  top: 16px;
+  left: 16px;
+  pointer-events: auto;
+  background: var(--satgpt-ui-canvas);
+  border: 1px solid rgb(15 23 42 / 10%);
+  border-radius: 16px;
+  box-shadow: 0 2px 6px rgb(15 23 42 / 10%), 0 9px 30px rgb(15 23 42 / 10%);
+}
+.workspace-float {
+  width: var(--panel-width);
+  bottom: 40px; /* Leave the map credits clear. */
+  outline: none;
+  overscroll-behavior: contain;
+}
+.workspace-float[hidden] { display: none; }
+.workspace-float-body {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.workspace-float-opener { border-radius: 12px; padding: 3px; }
+.workspace-width-handle {
+  position: absolute;
+  z-index: 1;
+  inset: 16px -8px 16px auto;
+  width: 12px;
+  cursor: ew-resize;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+.workspace-width-handle::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  left: 1px;
+  width: 4px;
+  height: 40px;
+  border-radius: 4px;
+  background: var(--satgpt-ui-subtle);
+  box-shadow: 0 0 0 2px var(--satgpt-ui-canvas);
+}
+.workspace-width-handle:is(:hover, :focus-visible, :active)::after {
+  background: var(--satgpt-ui-accent);
+  height: 64px;
+}
+@media (min-width: 761px) and (max-width: 815px) {
+  .satgpt-business-panel .workspace-layer-panel:not(.is-collapsed) { width: calc(100% - 456px); }
+}
+@media (max-width: 760px) {
+  .workspace-float-opener { top: 10px; left: 10px; }
+  .workspace-float {
+    inset: auto 10px max(68px, env(safe-area-inset-bottom)) 10px;
+    width: auto;
+    height: min(74%, 640px, calc(100% - 222px));
+  }
+  .workspace-width-handle { display: none; }
+  .satgpt-business-panel:has(.workspace-float:not([hidden])) .workspace-layer-panel { display: none; }
+  .satgpt-business-panel .workspace-layer-panel.is-collapsed { width: min(212px, 100% - 62px); }
+  .satgpt-business-panel .workspace-layer-panel { top: 60px; right: 52px; width: min(360px, calc(100% - 62px)); }
+}
+@media (max-width: 760px) and (max-height: 600px) {
+  .workspace-float { inset: 8px auto 66px 8px; height: auto; width: min(396px, 100% - 66px); }
+}

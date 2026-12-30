@@ -83,7 +83,9 @@ class PrivateRoutes:
 
     async def __call__(self, scope, receive, send):
         path = scope.get('path', '')
-        is_private = path.startswith(('/api/harness/', '/api/previews/', '/api/business-layers/'))
+        is_private = any(path == root or path.startswith(root + '/') for root in (
+            '/api/harness', '/api/previews', '/api/business-layers', '/api/study-areas', '/api/workspace',
+        ))
         if scope['type'] != 'http' or not is_private:
             return await self.app(scope, receive, send)
         request = Request(scope)

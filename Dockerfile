@@ -8,6 +8,7 @@ RUN python -m pip install --upgrade pip \
     && python -m pip install -r /app/requirements.txt \
     && python -m pip check
 COPY --chown=satgpt:satgpt basic /app/basic
+COPY --chown=satgpt:satgpt database /app/database
 COPY --chown=satgpt:satgpt harness/__init__.py /app/harness/__init__.py
 COPY --chown=satgpt:satgpt harness/app /app/harness/app
 COPY --chown=satgpt:satgpt harness/integrations /app/harness/integrations

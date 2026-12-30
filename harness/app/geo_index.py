@@ -39,8 +39,12 @@ def encode(value):
 def put(db, owner, cid, kind, key, value, task_id=None):
     ref = 'g_' + hashlib.sha256(encode([owner, cid, kind, key]).encode()).hexdigest()[:32]
     record = {**value, 'data_ref': ref, 'kind': kind, 'version': ref[2:]}
-    db.execute('INSERT OR IGNORE INTO geo_data(ref,owner,conversation_id,task_id,kind,value) VALUES(?,?,?,?,?,?)',
-               (ref, owner, cid, task_id, kind, encode(record)))
+    if isinstance(db, sqlite3.Connection):
+        db.execute('INSERT OR IGNORE INTO geo_data(ref,owner,conversation_id,task_id,kind,value) VALUES(?,?,?,?,?,?)',
+                   (ref, owner, cid, task_id, kind, encode(record)))
+    else:
+        from database.records import insert_geo
+        insert_geo(db, ref, owner, cid, task_id, kind, record)
     return ref
 
 
@@ -56,7 +60,8 @@ def index_area(db, owner, job):
 
 
 def artifact_directory(context, job_id):
-    return Path(context['db']).parent / 'artifacts' / context['owner'] / context['conversation_id'] / job_id
+    root = Path(context['root']) if 'root' in context else Path(context['db']).parent
+    return root / 'artifacts' / context['owner'] / context['conversation_id'] / job_id
 
 
 def index_artifact(db, context, kind, artifact, summary, scope):
@@ -137,7 +142,25 @@ def connect(context, *, write=False):
     return sqlite3.connect(path.as_uri() + ('?mode=rw' if write else '?mode=ro'), uri=True, timeout=4)
 
 
+def _remote(context, **request):
+    # Direct loopback only: do not use browser cookies, HTTP proxies or redirects.
+    from http.client import HTTPConnection, HTTPException
+    conn = HTTPConnection('127.0.0.1', context['port'], timeout=8)
+    try:
+        conn.request('POST', '/spatial', encode(request).encode(), {'Authorization': context['grant']})
+        response = conn.getresponse()
+        if response.status != 200:
+            raise ValueError('Spatial data is unavailable for this conversation task')
+        return json.loads(response.read())
+    except (OSError, HTTPException):
+        raise ValueError('Spatial data service unavailable') from None
+    finally:
+        conn.close()
+
+
 def publish(context, kind, artifact, summary, area):
+    if 'grant' in context:
+        return _remote(context, op='publish', kind=kind, artifact=artifact, summary=summary, area=area)
     with closing(connect(context, write=True)) as db, db:
         scope(db, context)
         return index_artifact(db, context, kind, artifact, summary, area)
@@ -169,9 +192,17 @@ def resolve(db, context, ref, kinds=KINDS):
 
 
 def get(context, ref, kinds=KINDS):
+    if 'grant' in context:
+        return _remote(context, op='get', ref=ref, kinds=kinds)
     with closing(connect(context)) as db:
         scope(db, context)
         return resolve(db, context, ref, kinds)
+
+
+def info(context, ref):
+    if 'grant' in context:
+        return _remote(context, op='metadata', ref=ref)
+    return metadata(get(context, ref))
 
 
 def metadata(record):
@@ -204,6 +235,8 @@ def match(record, query):
 
 
 def search(context, args):
+    if 'grant' in context:
+        return _remote(context, op='search', args=args)
     with closing(connect(context)) as db:
         scope(db, context)
         area = resolve(db, context, args['area_ref'], ('area',)) if args.get('area_ref') else None
@@ -212,32 +245,35 @@ def search(context, args):
                           '(d.task_id IS NULL OR t.status=\'completed\' OR d.task_id=? AND t.status=\'running\')',
                           (context['owner'], context['conversation_id'], args.get('kind'), args.get('kind'),
                            context['task_id']))
-        ranked = []
-        for (value,) in rows:
-            record = json.loads(value)
-            score = match(record, args.get('query', ''))
-            if score < 0:
+        return rank(context, args, area, (json.loads(value) for (value,) in rows))
+
+
+def rank(context, args, area, records):
+    ranked = []
+    for record in records:
+        score = match(record, args.get('query', ''))
+        if score < 0:
+            continue
+        when = record.get('observed_at') if record['kind'] == 'flood' else record.get('snapshot_at')
+        dates = re.findall(r'\b\d{4}-\d{2}-\d{2}\b', when or '')
+        if args.get('start') and (not dates or max(dates) < args['start']):
+            continue
+        if args.get('end') and (not dates or min(dates) >= args['end']):
+            continue
+        relation = None
+        if area:
+            if not box(*record['bounds']).intersects(box(*area['bounds'])):
                 continue
-            when = record.get('observed_at') if record['kind'] == 'flood' else record.get('snapshot_at')
-            dates = re.findall(r'\b\d{4}-\d{2}-\d{2}\b', when or '')
-            if args.get('start') and (not dates or max(dates) < args['start']):
-                continue
-            if args.get('end') and (not dates or min(dates) >= args['end']):
-                continue
-            relation = None
-            if area:
-                if not box(*record['bounds']).intersects(box(*area['bounds'])):
+            coverage = record.get('geometry')
+            if coverage:
+                candidate, required = shape(coverage), shape(area['geometry'])
+                if not candidate.intersects(required):
                     continue
-                coverage = record.get('geometry')
-                if coverage:
-                    candidate, required = shape(coverage), shape(area['geometry'])
-                    if not candidate.intersects(required):
-                        continue
-                    relation = 'covers_area' if candidate.covers(required) else 'intersects_area'
-                else:
-                    relation = 'bbox_overlap_only'
-            status = 'ready' if available(context, record) else 'missing'
-            ranked.append((status == 'ready', score, record['registered_at'], record['data_ref'],
-                           {**metadata(record), 'status': status, **({'spatial_match': relation} if relation else {})}))
-        ranked.sort(key=lambda item: item[:4], reverse=True)
-        return {'results': [item[-1] for item in ranked[:args.get('limit', 8)]], 'matched': len(ranked)}
+                relation = 'covers_area' if candidate.covers(required) else 'intersects_area'
+            else:
+                relation = 'bbox_overlap_only'
+        status = 'ready' if available(context, record) else 'missing'
+        ranked.append((status == 'ready', score, record['registered_at'], record['data_ref'],
+                       {**metadata(record), 'status': status, **({'spatial_match': relation} if relation else {})}))
+    ranked.sort(key=lambda item: item[:4], reverse=True)
+    return {'results': [item[-1] for item in ranked[:args.get('limit', 8)]], 'matched': len(ranked)}

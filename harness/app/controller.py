@@ -18,10 +18,12 @@ from datetime import datetime
 from pathlib import Path
 from weakref import WeakValueDictionary
 
+from sqlalchemy.exc import SQLAlchemyError
+
 from satgpt_config import integer
 from .agent import conversation_prompt, describe_run_failure
 from .identity import BrowserIdentity
-from .session_store import ACTIVE, SessionStore, encode, message, timestamp
+from .session_store import ACTIVE, open_store, encode, message, timestamp
 from .turn_usage import summarize_turn_usage
 from .shared_runtime import RuntimeUnavailable, SharedRuntime
 from .trace import add_harness_event, clean_text, remove_final_answer
@@ -123,8 +125,10 @@ class TaskController:
         self.root = root.resolve()
         self.state = Path(state or os.getenv('SATGPT_HARNESS_STATE_DIR') or root / 'state' / 'multiuser').resolve()
         self.state.mkdir(parents=True, exist_ok=True)
+        production_root = self.root == Path(__file__).resolve().parents[1] and state is None
+        required = production_root and os.getenv('SATGPT_CHAT_STORAGE') == 'postgresql'
+        self.store = open_store(self.state, required=required)
         self.identity = BrowserIdentity(self.state)
-        self.store = SessionStore(self.state / 'sessions.sqlite3')
         self.execution_slots = integer('SATGPT_AGENT_TASKS')
         self.timeout = integer('SATGPT_AGENT_DEADLINE_SECONDS')
         self.gee_workers = integer('SATGPT_GEE_WORKERS')
@@ -134,14 +138,18 @@ class TaskController:
                                    if len(key := os.getenv(name, '')) >= 8)
         self.runtime = runtime_factory(self.root, self.state / 'dsh-home', self.gee_workers,
                                        integer('SATGPT_AGENT_RESIDENT_SESSIONS'))
-        self.runtime.start()
+        try:
+            self.runtime.start()
+        except BaseException:
+            self.store.close()
+            raise
         self.pool = ThreadPoolExecutor(self.execution_slots, thread_name_prefix='satgpt-run')
         self.lock = threading.RLock()
         self.closed = threading.Event()
         self.wakeup = threading.Event()
         self.rotating = False
         self.active = {}
-        # Queued work lives in SQLite. Retain an event stream only while a client uses it.
+        # Queued work lives in the database. Retain an event stream only while a client uses it.
         self.queued_streams = WeakValueDictionary()
         self.reloads = {}
         self.thumbnails = LayerThumbnails(self)
@@ -180,45 +188,44 @@ class TaskController:
     def _view(self, db, owner, cid):
         row = self.store.owned(db, owner, cid)
         latest = self.store.latest(db, owner, cid)
-        messages = [self._filter_dev_usage(item) for item in json.loads(row['messages'])]
+        messages = [self._filter_dev_usage(item) for item in self.store.messages(db, row)]
         return {'conversation_id': cid, 'messages': messages,
                 'active_task': latest['id'] if latest and latest['status'] in ACTIVE else None}
 
     def conversation(self, owner, cid):
-        with self.store.connect() as db:
+        with self.store.connect(owner=owner) as db:
             return self._view(db, owner, cid)
 
     def current(self, owner):
-        with self.store.connect() as db:
-            db.execute('BEGIN')
-            row = db.execute('SELECT id FROM conversations WHERE owner=? AND deleted=0 ORDER BY updated DESC LIMIT 1',
-                             (owner,)).fetchone()
-            return self._view(db, owner, row['id']) if row else empty_conversation()
+        with self.store.connect(owner=owner) as db:
+            cid = self.store.current_id(db, owner)
+            return self._view(db, owner, cid) if cid else empty_conversation()
+
+    def message_page(self, owner, cid, before, limit):
+        with self.store.connect(owner=owner) as db:
+            row = self.store.owned(db, owner, cid)
+            items, cursor = self.store.page(db, row, before, limit)
+            return {'conversation_id': cid, 'messages': [self._filter_dev_usage(i) for i in items],
+                    'next_before': cursor}
 
     def list_conversations(self, owner):
-        with self.store.connect() as db:
-            records = db.execute('SELECT id, messages, updated FROM conversations WHERE owner=? AND deleted=0 '
-                                 'ORDER BY updated DESC', (owner,)).fetchall()
+        with self.store.connect(owner=owner) as db:
             result = []
-            for row in records:
-                cid = row['id']
-                messages = json.loads(row['messages'])
-                title = next((m['content'] for m in messages if m['role'] == 'user'), 'New chat')
-                latest = self.store.latest(db, owner, cid)
+            for cid, title, updated, total, latest in self.store.summaries(db, owner):
                 active = latest if latest and latest['status'] in ACTIVE else None
-                result.append({'id': cid, 'title': title[:80], 'updated_at': row['updated'], 'message_count': len(messages),
+                result.append({'id': cid, 'title': title[:80], 'updated_at': updated, 'message_count': total,
                                'active_task': active['id'] if active else None,
                                'task_status': active['status'] if active else None,
                                'latest_task': {'id': latest['id'], 'status': latest['status']} if latest else None})
             return result
 
     def delete_conversation(self, owner, cid):
-        with self.lock, self.store.connect(write=True) as db:
+        with self.lock, self.store.connect(owner=owner, write=True) as db:
             self.store.owned(db, owner, cid)
             if (self.store.has_active_task(db, owner, cid)
                     or any(conversation == cid for conversation, _ in self.reloads)):
                 raise AdmissionError('conversation_busy', 'This conversation is busy.', 409)
-            db.execute('UPDATE conversations SET deleted=1 WHERE id=?', (cid,))
+            self.store.delete(db, cid)
         # Keep native logs and artifacts intact while their Agent may still be resident.
         replacement = self.current(owner)
         return {'deleted_id': cid, 'conversation': replacement, 'conversations': self.list_conversations(owner)}
@@ -243,6 +250,13 @@ class TaskController:
                 ref = publication.get('ref')
                 if not valid_ref(ref) or not all((directory / f'flood-{ref}.{suffix}').is_file() for suffix in ('json', 'npy')):
                     continue
+                if self.store.backend == 'postgresql':
+                    try:
+                        with self.store.connect(owner=owner) as db:
+                            for suffix in ('json', 'npy'):
+                                self.store.resolve_artifact(db, owner, cid, job_id, f'flood-{ref}.{suffix}')
+                    except FileNotFoundError:
+                        continue
                 results[ref] = {'analysis_region': original['analysis_region'], 'bounds': original['bounds'],
                                 'artifact_dir': str(directory), 'event': publication['event'],
                                 'observed_at': publication['observed_at']}
@@ -254,7 +268,7 @@ class TaskController:
         suffix = r'-(?:depth|extent)\.tif' if flexth else (r'\.geojson' if osm else r'\.png')
         if not re.fullmatch(r'[0-9a-f]{32}' + suffix, filename):
             raise FileNotFoundError('Preview not found')
-        with self.store.connect() as db:
+        with self.store.connect(owner=owner) as db:
             self.store.owned(db, owner, cid)
             task = self.store.read_task(db, owner, task_id)
             if task['conversation_id'] != cid or task['status'] != 'completed':
@@ -269,6 +283,8 @@ class TaskController:
                 for layer in (task.get('output') or {}).get('layers', [])
             ):
                 raise FileNotFoundError('FLEXTH result not found')
+            if self.store.backend == 'postgresql':
+                return self.store.resolve_artifact(db, owner, cid, task_id, filename)
         path = Path(self._artifact_fields(owner, cid, task_id)['artifact_dir']) / filename
         if not path.is_file() or (flexth and path.is_symlink()):
             raise FileNotFoundError('Preview not found')
@@ -286,9 +302,9 @@ class TaskController:
 
     def reload_layer(self, owner, cid, layer_id):
         key = (cid, layer_id)
-        with self.lock, self.store.connect() as db:
+        with self.lock, self.store.connect(owner=owner) as db:
             row = self.store.owned(db, owner, cid)
-            item, _, layer = self._find_layer(json.loads(row['messages']), layer_id)
+            item, _, layer = self._find_layer(self.store.messages(db, row), layer_id)
             payload = replay_payload(layer.get('generation'))
             self._require_available()
             if key in self.reloads:
@@ -297,16 +313,15 @@ class TaskController:
                 raise AdmissionError('reload_capacity', 'Layer reload capacity reached. Try again shortly.')
             payload.update(self._artifact_fields(owner, cid, item['job_id']))
             if payload.get('inputs'):
-                payload['geo_context'] = {'db': str(self.store.path), 'owner': owner, 'conversation_id': cid,
-                                          'task_id': item['job_id'], 'replay': True}
+                payload['geo_context'] = self.store.geo_context(owner, cid, item['job_id'], replay=True)
             self.reloads[key] = owner
         settled = False
         try:
             fresh = self.runtime.control('/reload', {'owner_id': owner, 'payload': payload}, timeout=160)['layer']
             settled = True
-            with self.store.connect(write=True) as db:
+            with self.store.connect(owner=owner, write=True) as db:
                 row = self.store.owned(db, owner, cid)
-                messages = json.loads(row['messages'])
+                messages = self.store.messages(db, row)
                 item, index, previous = self._find_layer(messages, layer_id)
                 metadata = {**(previous.get('metadata') or {}), **(fresh.get('metadata') or {})}
                 if previous.get('metadata', {}).get('created_at'):
@@ -323,7 +338,7 @@ class TaskController:
                 if valid_ref(ref):
                     self.thumbnails.update_receipt(db, owner, item['job_id'], index, previous.get('reload_version', 0), ref, None)
                 item['layers'][index] = updated
-                self.store.save_messages(db, cid, messages)
+                self.store.save_layer_message(db, cid, item, messages)
             return {'conversation_id': cid, 'layer_id': layer_id, 'layer': updated}
         except RuntimeUnavailable:
             self.runtime.available.clear()
@@ -333,6 +348,7 @@ class TaskController:
             detail = re.sub(r'https?://\S+', '[service URL]', clean_text(str(exc), self.trace_secrets, 700))
             raise ValueError(detail) from None
         finally:
+            self.store.release_geo(payload.get('geo_context'))
             if settled:
                 with self.lock:
                     self.reloads.pop(key, None)
@@ -355,14 +371,13 @@ class TaskController:
         canonical = json.dumps([cid, prompt, {**snapshot, **preference}], sort_keys=True, allow_nan=False).encode()
         fingerprint = hashlib.sha256(canonical).hexdigest()
         with self.lock:
-            with self.store.connect(write=True) as db:
+            with self.store.connect(owner=owner, write=True) as db:
                 row = self.store.owned(db, owner, cid) if cid is not None else None
-                previous = db.execute('SELECT receipt, fingerprint FROM tasks WHERE owner=? AND request_id=?',
-                                      (owner, request_id)).fetchone()
+                previous = self.store.previous(db, owner, request_id)
                 if previous is not None:
                     if previous['fingerprint'] != fingerprint:
                         raise AdmissionError('request_conflict', 'Request ID already used with different input.', 409)
-                    receipt = json.loads(previous['receipt'])
+                    receipt = previous['receipt']
                     if row is None:
                         self.store.owned(db, owner, receipt['conversation_id'])
                     return self._filter_dev_usage(receipt)
@@ -377,18 +392,16 @@ class TaskController:
                 self._require_available(allow_rotation=True)
                 if cid is None:
                     cid = self.store.new(db, owner)
-                messages = json.loads(row['messages']) if row is not None else []
                 task_id = uuid.uuid4().hex
                 receipt = {'id': task_id, 'conversation_id': cid, 'status': 'queued', 'prompt': prompt,
                            **snapshot, **preference, 'revision': 0, 'trace': [], 'output': None, 'error': None,
                            'created_at': timestamp()}
-                db.execute('INSERT INTO tasks(id, conversation_id, owner, request_id, fingerprint, status, receipt) '
-                           'VALUES(?,?,?,?,?,?,?)', (task_id, cid, owner, request_id, fingerprint, 'queued', encode(receipt)))
+                self.store.insert_task(db, owner, request_id, fingerprint, receipt)
                 area_ref = index_area(db, owner, receipt)
                 if area_ref:
                     receipt['area_ref'] = area_ref
                     self.store.save_task(db, receipt)
-                self.store.save_messages(db, cid, [*messages, message('user', prompt, task_id, **snapshot)])
+                self.store.append_message(db, owner, cid, message('user', prompt, task_id, **snapshot))
             self._task_timing('enqueued', task_id)
             self.wakeup.set()
             return receipt
@@ -398,7 +411,7 @@ class TaskController:
             task = self.active.get(task_id)
             if task and task.owner == owner:
                 return copy.deepcopy(task.receipt)
-        with self.store.connect() as db:
+        with self.store.connect(owner=owner) as db:
             return self._filter_dev_usage(self.store.read_task(db, owner, task_id))
 
     def stream(self, owner, task_id):
@@ -406,7 +419,7 @@ class TaskController:
             task = self.active.get(task_id)
             if task is not None and task.owner == owner:
                 return task.stream
-            with self.store.connect() as db:
+            with self.store.connect(owner=owner) as db:
                 receipt = self._filter_dev_usage(self.store.read_task(db, owner, task_id))
             if receipt['status'] == 'queued':
                 stream = self.queued_streams.get(task_id)
@@ -418,7 +431,7 @@ class TaskController:
 
     def _update(self, task, **changes):
         receipt = {**task.receipt, **changes, 'revision': task.receipt['revision'] + 1}
-        with self.store.connect(write=True) as db:
+        with self.store.connect(owner=task.owner, write=True) as db:
             self.store.save_task(db, receipt)
         task.receipt = receipt
         task.stream.update(**changes, revision=receipt['revision'])
@@ -435,7 +448,7 @@ class TaskController:
                 self._request_stop(task, 'user')
                 self.wakeup.set()
                 return copy.deepcopy(task.receipt)
-            with self.store.connect() as db:
+            with self.store.connect(owner=owner) as db:
                 receipt = self._filter_dev_usage(self.store.read_task(db, owner, task_id))
             if receipt['status'] != 'queued':
                 return receipt
@@ -449,6 +462,7 @@ class TaskController:
         # The controller lock serializes queue claims, cancellation and shutdown.
         with self.lock:
             while self.healthy and not self.rotating and len(self.active) < self.execution_slots:
+                self.store.check_dispatcher()
                 with self.store.connect() as db:
                     entry = self.store.next_queued(db)
                 if entry is None:
@@ -458,7 +472,7 @@ class TaskController:
                     self.rotating = True
                     self.wakeup.set()
                     return
-                receipt = json.loads(entry['receipt'])
+                receipt = entry['receipt'] if isinstance(entry['receipt'], dict) else json.loads(entry['receipt'])
                 task_id = receipt['id']
                 stream = self.queued_streams.get(task_id) or TaskStream(receipt, secrets=self.trace_secrets)
                 task = ActiveTask(entry['owner'], native_id, uuid.uuid4().hex, time.monotonic() + self.timeout,
@@ -496,11 +510,11 @@ class TaskController:
             for task in tasks:
                 try:
                     self._check_task(task, now)
-                except sqlite3.Error:
+                except (sqlite3.Error, SQLAlchemyError):
                     self.runtime.available.clear()
             try:
                 self._dispatch_queued()
-            except (sqlite3.Error, RuntimeUnavailable):
+            except (sqlite3.Error, SQLAlchemyError, RuntimeUnavailable):
                 self.runtime.available.clear()
 
     def _check_task(self, task, now):
@@ -611,12 +625,11 @@ class TaskController:
                    'output': {'message': text, **output} if status != 'failed' else None}
         if status == 'cancelled':
             receipt['cancellation'] = 'settled'
-        with self.store.connect(write=True) as db:
-            row = self.store.owned(db, owner, job['conversation_id'])
-            messages = json.loads(row['messages'])
-            self.store.save_messages(db, row['id'], [*messages, message('assistant', text, job['id'],
-                status=status, trace=trace, timeline=timeline, started_at=job.get('started_at'),
-                finished_at=receipt['finished_at'], **output, **diagnostics)])
+        with self.store.connect(owner=owner, write=True) as db:
+            self.store.owned(db, owner, job['conversation_id'])
+            answer = message('assistant', text, job['id'], status=status, trace=trace, timeline=timeline,
+                             started_at=job.get('started_at'), finished_at=receipt['finished_at'], **output, **diagnostics)
+            self.store.append_message(db, owner, job['conversation_id'], answer)
             self.store.save_task(db, receipt)
         self._task_timing('finished', job['id'], outcome=status)
         stream.update(**receipt)
@@ -636,6 +649,7 @@ class TaskController:
         cid, job_id = job['conversation_id'], job['id']
         session_id = task.native_id
         bridge = self.runtime.bridge
+        geo_context = None
         bound = entered_run = quiescent = False
         status, text, trace, output = 'failed', 'Analysis failed.', [], {}
         usage = {'status': 'unavailable'} if self.dev_turn_usage else None
@@ -644,21 +658,21 @@ class TaskController:
         try:
             if task.stop_requested is not None:
                 raise InterruptedError()
-            with self.store.connect(write=True) as db:
+            with self.store.connect(owner=task.owner, write=True) as db:
                 row = self.store.owned(db, task.owner, cid)
-                messages = json.loads(row['messages'])
+                messages = self.store.messages(db, row)
                 resume = row['native_state'] != 'new'
                 if not resume:
-                    db.execute("UPDATE conversations SET native_state='opening' WHERE id=?", (cid,))
+                    self.store.native_state(db, cid, 'opening')
             native = self.runtime.open(session_id, resume=resume)
-            with self.store.connect(write=True) as db:
-                db.execute("UPDATE conversations SET native_state='open' WHERE id=?", (cid,))
+            with self.store.connect(owner=task.owner, write=True) as db:
+                self.store.native_state(db, cid, 'open')
             with self.lock:
                 if task.stop_requested is not None:
                     raise InterruptedError()
                 self._update(task, status='running', started_at=timestamp())
             floods = self._published_floods(task.owner, cid, messages)
-            geo_context = {'db': str(self.store.path), 'owner': task.owner, 'conversation_id': cid, 'task_id': job_id}
+            geo_context = self.store.geo_context(task.owner, cid, job_id)
             binding = bridge.bind({**snapshot, 'owner_id': task.owner, 'session_id': session_id, 'flood_results': floods,
                                    'geo_context': geo_context, 'area_ref': job.get('area_ref'),
                                    'reasoning_effort': job.get('reasoning_effort', self.runtime.default_reasoning_effort),
@@ -695,8 +709,12 @@ class TaskController:
         except (TransportClosedError, TimeoutError, RuntimeUnavailable):
             self.runtime.available.clear()
             text = 'Harness runtime is unavailable. Analysis could not finish.'
+        except SQLAlchemyError:
+            text = 'The task database is unavailable.'
         except Exception as exc:
             text = re.sub(r'https?://\S+', '[service URL]', clean_text(str(exc), self.trace_secrets, 700))
+        finally:
+            self.store.release_geo(geo_context)
         try:
             with self.lock:
                 self._update(task, status='cleaning')
@@ -710,7 +728,7 @@ class TaskController:
             with self.lock:
                 try:
                     self._update(task, status='cleaning', error='Cleanup could not be confirmed. This analysis retains its slot.')
-                except (OSError, sqlite3.Error):
+                except (OSError, sqlite3.Error, SQLAlchemyError):
                     pass
 
     def close(self):
@@ -726,3 +744,4 @@ class TaskController:
         self.runtime.close()
         self.pool.shutdown(wait=True, cancel_futures=False)
         self.thumbnails.close()
+        self.store.close()

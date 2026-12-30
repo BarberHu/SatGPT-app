@@ -14,7 +14,7 @@ const click = async text => {
   expect(button,text).toBeTruthy(); await act(async () => button.click()); await flush();
 };
 const name = async value => {
-  const input = document.querySelector('.aoi-dialog input:not([type])');
+  const input = document.querySelector('.aoi-dialog input[type="text"]');
   await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,value); input.dispatchEvent(new Event('input',{bubbles:true})); });
 };
 function Probe() {
@@ -85,10 +85,10 @@ test('GeoJSON export and import preserve geometry and name in a separate library
     const feature=JSON.parse(text);
     expect(feature.geometry).toEqual(geometry);expect(feature.properties.label).toBe('Exported basin');
     expect(download).toHaveBeenCalledTimes(1);
-    const input=document.querySelector('input[aria-label="Import saved area GeoJSON"]');
+    const input=document.querySelector('.aoi-dialog input[type="file"]');
     Object.defineProperty(input,'files',{configurable:true,value:[{name:'backup.geojson',size:text.length,text:async()=>text}]});
     await act(async()=>input.dispatchEvent(new Event('change',{bubbles:true})));await flush();
-    expect(document.querySelector('.aoi-dialog input:not([type])').value).toBe('Exported basin');
+    expect(document.querySelector('.aoi-dialog input[type="text"]').value).toBe('Exported basin');
     await click('Save locally');
     expect(state.library.records).toHaveLength(2);
     expect(new Set(state.library.records.map(row=>row.id)).size).toBe(2);
@@ -123,8 +123,11 @@ test('compact area actions require an explicit expansion and keep boundary hidin
   const current=aoiSnapshot({geojson:geometry,label:'Compact basin'});
   await act(async()=>root.render(<AoiLibraryProvider><AreaControls compact current={current} scopeKey="basic"
     onClear={onClear} onToggleOutline={onToggleOutline}/></AoiLibraryProvider>));await flush();await flush();
-  const group=document.querySelector('.aoi-secondary-actions');expect(group.hidden).toBe(true);
-  await click('More area actions');expect(group.hidden).toBe(false);
-  await click('Hide boundary');expect(onToggleOutline).toHaveBeenCalledTimes(1);expect(onClear).not.toHaveBeenCalled();
-  await click('Remove selection');expect(onClear).toHaveBeenCalledTimes(1);
+  const item = text => [...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent === text);
+  expect(item('Hide boundary')).toBeUndefined();
+  await click('More area actions');
+  await act(async () => item('Hide boundary').click());expect(onToggleOutline).toHaveBeenCalledTimes(1);expect(onClear).not.toHaveBeenCalled();
+  expect(item('Remove selection')).toBeUndefined();
+  await click('More area actions');
+  await act(async () => item('Remove selection').click());expect(onClear).toHaveBeenCalledTimes(1);
 });

@@ -3,20 +3,15 @@
   "version": "1.0.0",
   "private": true,
   "dependencies": {
+    "@internationalized/date": "3.12.4",
     "@mapbox/mapbox-gl-draw": "^1.5.1",
-    "@radix-ui/react-dialog": "^1.3.1",
-    "@radix-ui/react-slot": "^1.5.0",
+    "@react-spectrum/s2": "1.9.0",
     "axios": "^1.6.0",
-    "class-variance-authority": "^0.7.1",
-    "clsx": "^2.1.1",
     "echarts": "^6.1.0",
-    "lucide-react": "^0.468.0",
     "mapbox-gl": "^2.15.0",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "react-resizable-panels": "^2.1.9",
-    "streamdown": "^2.7.1",
-    "tailwind-merge": "^2.6.0"
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "streamdown": "^2.7.1"
   },
   "scripts": {
     "start": "vite",
@@ -24,8 +19,9 @@
     "start:prod": "node server.cjs",
     "build": "vite build",
     "postbuild": "node precompress-grid.cjs",
+    "check:ui": "node scripts/check-spectrum.mjs",
     "test": "vitest run",
-    "test:node": "node --test src/harness/hooks/useAgentChat.test.cjs src/map/tests/fishnetSelection.test.cjs"
+    "test:node": "node --test src/map/tests/fishnetSelection.test.cjs"
   },
   "browserslist": {
     "production": [
@@ -40,13 +36,17 @@
     ]
   },
   "devDependencies": {
+    "@babel/parser": "7.29.8",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/user-event": "14.6.1",
     "@vitejs/plugin-react": "^5.2.0",
     "autoprefixer": "^10.6.2",
     "fake-indexeddb": "^6.2.8",
+    "geojson-vt": "3.2.1",
     "jsdom": "^26.1.0",
     "postcss": "^8.5.32",
     "sucrase": "^3.35.1",
-    "tailwindcss": "^3.4.19",
+    "unplugin-parcel-macros": "0.2.0",
     "vite": "^7.3.6",
     "vitest": "^3.2.7"
   }

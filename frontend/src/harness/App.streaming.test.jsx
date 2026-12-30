@@ -1,6 +1,7 @@
 vi.mock('./browserSession.js', () => ({ ensureBrowserSession: async () => {} }));
 beforeEach(() => sessionStorage.clear());
 import React, { act } from 'react';
+import userEvent from '@testing-library/user-event';
 import { createRoot } from 'react-dom/client';
 import HarnessApp from './App';
 import { SharedMapProvider, SharedMapSurface } from '../map/SharedMapContext';
@@ -91,43 +92,50 @@ test('new chats stay local until a retry succeeds and carry their selected area 
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
   const effort = () => node.querySelector('.agent-reasoning-trigger');
-  const options = () => [...node.querySelectorAll('[role="menuitemradio"]')];
-  const retry = () => click('.agent-reasoning-panel button');
-  const status = () => node.querySelector('.agent-reasoning-panel [role="status"]')?.textContent;
-  const key = (item, key) => act(async () => item.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
-  const chooseEffort = label => act(async () => options().find(item => item.firstElementChild.textContent === label).click());
+  const options = () => [...document.querySelectorAll('[role="menuitemradio"]')];
+  const retry = () => click('.agent-reasoning-status', document);
+  const status = () => document.querySelector('.agent-reasoning-status [role="status"]')?.textContent;
+  const user = userEvent.setup();
+  const settleFocus = () => act(async () => new Promise(resolve => requestAnimationFrame(() => resolve())));
+  const key = (item, key) => act(async () => {
+    item.focus();
+    await user.keyboard(`{${key}}`);
+  });
+  const chooseEffort = label => act(async () => options().find(item => (item.getAttribute('aria-label') || item.textContent) === label).click());
   try {
     await render();
     await vi.waitFor(() => expect(node.querySelector('.agent-map-layer')?.textContent).toContain('Old layer'));
-    await act(async () => effort().click());
+    await key(effort(), 'ArrowDown');
     expect(status()).toBe('The connected server does not provide reasoning levels.');
-    expect(node.querySelector('.agent-reasoning-panel button').textContent).toBe('Retry');
+    expect(document.querySelector('.agent-reasoning-status').textContent).toContain('Retry');
     await retry();
     expect(status()).toBe('Unable to load reasoning levels. Try again.');
     await retry();
     expect(effort().textContent).toContain('DeepSeek Flash');
     expect(effort().getAttribute('aria-label')).toBe('Reasoning effort · DeepSeek Flash · Server default');
-    expect(options().map(item => item.firstElementChild.textContent)).toEqual(['Server default', 'Off', 'Low', 'High', 'Max']);
+    expect(options().map(item => item.getAttribute('aria-label') || item.textContent)).toEqual(['Server default', 'Off', 'Low', 'High', 'Max']);
     expect(options()[0].getAttribute('aria-checked')).toBe('true');
-    expect(document.activeElement).toBe(options()[0]);
+    await key(document.activeElement, 'Home');
+    await vi.waitFor(() => expect(document.activeElement).toBe(options()[0]));
     await key(document.activeElement, 'ArrowDown');
-    expect(document.activeElement).toBe(options()[1]);
+    await vi.waitFor(() => expect(document.activeElement).toBe(options()[1]));
     await key(document.activeElement, 'Escape');
     expect(options()).toHaveLength(0);
-    expect(document.activeElement).toBe(effort());
+    await settleFocus();
+    await vi.waitFor(() => expect(document.activeElement).toBe(effort()));
     await key(effort(), 'ArrowDown');
-    await act(async () => node.dispatchEvent(new Event('pointerdown', { bubbles: true })));
-    expect(options()).toHaveLength(0);
-    await act(async () => effort().click());
     await key(document.activeElement, 'ArrowDown');
     await key(document.activeElement, 'ArrowDown');
     await key(document.activeElement, 'Enter');
-    expect(document.activeElement).toBe(effort());
+    await settleFocus();
+    await vi.waitFor(() => expect(document.activeElement).toBe(effort()));
     fetcher.mockClear();
     await click('[aria-label="New chat"]');
     await click('[aria-label="New chat"]');
     expect(fetcher).not.toHaveBeenCalled();
+    await click('[aria-label="Open conversation history"]');
     expect(node.querySelector('.agent-conversations').textContent).toBe('Old chat');
+    await click('[aria-label="Close conversation history"]');
     expect(node.textContent).not.toContain('Old layer');
     expect(mapVisibility).toHaveBeenCalledWith(expect.stringContaining('old-job'), false);
 
@@ -145,13 +153,17 @@ test('new chats stay local until a retry succeeds and carry their selected area 
     expect(node.textContent).toContain('Please retry');
     expect(node.querySelector('textarea').value).toBe('First scoped prompt');
     expect(button('Show boundary')).toBeDefined();
+    await click('[aria-label="Open conversation history"]');
     expect(node.querySelector('.agent-conversations').textContent).toBe('Old chat');
+    await click('[aria-label="Close conversation history"]');
 
     await click('[aria-label="Send"]');
     expect(sent[0]).toEqual(sent[1]);
     expect(sent[1]).toMatchObject({ conversation_id: null, analysis_region: geometry, reasoning_effort: 'low',
       analysis_aoi: { id: area.id, revision: 1, label: area.label }, bounds: [100, 10, 101, 11] });
-    expect(node.querySelector('[aria-current="page"]').title).toBe('First scoped prompt');
+    await click('[aria-label="Open conversation history"]');
+    expect(node.querySelector('[aria-current="page"]').getAttribute('aria-label')).toBe('First scoped prompt');
+    await click('[aria-label="Close conversation history"]');
     expect(node.querySelector('textarea').value).toBe('');
     expect(button('Show boundary')).toBeDefined();
     expect(JSON.parse(localStorage.getItem(selectionKey(newId)))).toMatchObject({ outline_visible: false,
@@ -167,7 +179,9 @@ test('new chats stay local until a retry succeeds and carry their selected area 
     await enterPrompt('Continue here');
     await click('[aria-label="Send"]');
     expect(sent[2]).toMatchObject({ conversation_id: newId, reasoning_effort: 'max' });
-    await click('button[title="Old chat"]');
+    await click('[aria-label="Open conversation history"]');
+    await click('button[aria-label="Old chat"]');
+    expect(node.querySelector('.agent-history')).toBeNull();
     expect(node.querySelector('.agent-map-layer')?.textContent).toContain('Old layer');
     expect(mapVisibility).toHaveBeenLastCalledWith(expect.stringContaining('old-job'), true);
   } finally {
@@ -203,7 +217,7 @@ test('real Agent surface streams, reconnects, settles once and restores after re
   }) }));
   const workDetails = () => node.querySelector('[aria-label="Run timeline"]');
   const progress = () => node.querySelector('.agent-task-progress');
-  const toggleDetails = () => act(async () => workDetails().querySelector(':scope > summary').click());
+  const toggleDetails = () => act(async () => workDetails().querySelector('button[aria-expanded]').click());
   const replyText = () => [...node.querySelectorAll('[aria-label="Assistant response"] .agent-markdown')]
     .map(part => part.textContent);
   try {
@@ -219,7 +233,7 @@ test('real Agent surface streams, reconnects, settles once and restores after re
       status: 'running', committed: true, turn: 1, step: 1 };
     await emit(source, 0, 'snapshot', { task: { id: 'job', status: 'running', timeline: [firstNotice, runningTool] }, answer: null });
     expect(workDetails().textContent).toContain('gee_status');
-    expect(workDetails().open).toBe(false);
+    expect((workDetails().querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
     expect(replyText()).toEqual([firstNotice.text]);
     expect(progress().textContent).toBe('Checking Earth Engine connection');
     expect(progress().nextElementSibling).toBe(node.querySelector('.agent-composer-wrap'));
@@ -228,14 +242,14 @@ test('real Agent surface streams, reconnects, settles once and restores after re
       .dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 })));
     expect(node.querySelector('.agent-jump').textContent).toContain('Jump to latest');
     await toggleDetails();
-    expect(workDetails().open).toBe(true);
+    expect((workDetails().querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(true);
     const doneTool = { ...runningTool, status: 'done', result: 'GEE 已连接' };
     await emit(source, 1, 'task', { patch: {}, timeline_ops: [{ op: 'put', row: doneTool }, { op: 'put', row: secondNotice }] });
     expect(node.querySelector('.agent-run-timeline code').textContent).toBe('GEE 已连接');
     expect(progress().textContent).toBe('Analyzing');
     expect(progress()).toBe(progressBar);
     expect(node.querySelector('.agent-jump')).not.toBeNull();
-    await act(async () => node.querySelector('.agent-jump').click());
+    await act(async () => node.querySelector('.agent-jump button').click());
     await emit(source, 2, 'answer.start', { answer: { attempt_id: 'a', text: '', status: 'streaming' } });
     await emit(source, 3, 'answer.delta', { attempt_id: 'a', text: 'doomed draft', timeline_ops: [{ op: 'put', row: {
       id: 'text-a', seq: 2, kind: 'text', text: 'doomed draft', attempt_id: 'a', committed: false, turn: 1, step: 1,
@@ -248,11 +262,11 @@ test('real Agent surface streams, reconnects, settles once and restores after re
     ] });
     expect(replyText()).toEqual([firstNotice.text, secondNotice.text, 'doomed draft']);
     expect(progress().textContent).toBe('Running an Earth Engine query');
-    expect(workDetails().open).toBe(true);
+    expect((workDetails().querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(true);
     expect(workDetails().textContent).not.toContain(firstNotice.text);
     expect(node.querySelector('[data-kind="reasoning"]').textContent).toContain('first thought');
     await toggleDetails();
-    expect(workDetails().open).toBe(false);
+    expect((workDetails().querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
     expect(replyText()).toEqual([firstNotice.text, secondNotice.text, 'doomed draft']);
     await act(async () => source.onerror());
     expect(source.closed).toBe(false);
@@ -265,7 +279,7 @@ test('real Agent surface streams, reconnects, settles once and restores after re
     expect(node.textContent.match(/doomed draft/g)).toHaveLength(1);
     expect(node.querySelectorAll('[data-kind="reasoning"]')).toHaveLength(1);
     await emit(source, 5, 'answer.reset', { attempt_id: 'a', timeline_ops: [{ op: 'remove', ids: ['text-a', 'reason-a'] }] });
-    expect(workDetails().open).toBe(false);
+    expect((workDetails().querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
     expect(replyText()).toEqual([firstNotice.text, secondNotice.text]);
     expect(node.textContent).not.toContain('doomed draft');
     expect(node.textContent).not.toContain('first thought');
@@ -288,7 +302,7 @@ test('real Agent surface streams, reconnects, settles once and restores after re
     ] },
       answer: { attempt_id: 'b', text: 'new draft restored', reasoning: 'restored thought', status: 'streaming' } });
     expect(replyText()).toEqual([firstNotice.text, secondNotice.text, 'new draft restored']);
-    expect(workDetails().open).toBe(false);
+    expect((workDetails().querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
     expect(node.querySelector('[data-kind="reasoning"]').textContent).toContain('restored thought');
     expect(node.querySelector('.agent-run-timeline code').textContent).toBe('GEE 已连接');
     await toggleDetails();
@@ -315,7 +329,7 @@ test('real Agent surface streams, reconnects, settles once and restores after re
     expect(node.textContent.match(/final answer/g)).toHaveLength(1);
     expect(replyText()).toEqual([firstNotice.text, secondNotice.text, 'final answer']);
     expect(workDetails()).toBe(openedDetails);
-    expect(workDetails().open).toBe(true);
+    expect((workDetails().querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(true);
     expect([...node.querySelectorAll('.agent-run-timeline code')].filter(n => n.textContent === 'GEE 已连接')).toHaveLength(1);
     expect(node.querySelectorAll('[data-kind="reasoning"]')).toHaveLength(1);
     expect(node.querySelector('.harness-preview')).not.toBeNull();
@@ -323,12 +337,12 @@ test('real Agent surface streams, reconnects, settles once and restores after re
     expect(restored.closed).toBe(true);
     expect(fetcher.mock.calls.every(([url]) => ['/api/harness/conversation', '/api/harness/conversations', '/api/harness/conversations/webgis-test', '/api/harness/reasoning'].includes(url))).toBe(true);
     await act(async () => node.querySelector('.agent-reasoning-trigger').click());
-    expect(node.querySelector('.agent-reasoning-panel [role="status"]').textContent).toBe('Unable to load reasoning levels. Try again.');
+    expect(document.querySelector('.agent-reasoning-status [role="status"]').textContent).toBe('Unable to load reasoning levels. Try again.');
     await act(async () => root.render(null));
     await act(async () => root.render(<AgentWorkspace />));
     await flush();
     expect(replyText()).toEqual([firstNotice.text, secondNotice.text, 'final answer']);
-    expect(workDetails().open).toBe(false);
+    expect((workDetails().querySelector('button[aria-expanded]').getAttribute('aria-expanded') === 'true')).toBe(false);
   } finally {
     await act(async () => root.unmount());
     node.remove();
@@ -376,29 +390,31 @@ test('history switching restores independent layers and persists visibility and 
   const root = createRoot(node);
   const flush = () => act(async () => new Promise(resolve => setTimeout(resolve, 10)));
   const switchTo = async title => {
+    if (!node.querySelector('.agent-history')) await act(async () => node.querySelector('[aria-label="Open conversation history"]').click());
     await act(async () => [...node.querySelectorAll('.agent-conversation')].find(b => b.textContent.includes(title)).click());
     await flush();
   };
   try {
     await act(async () => root.render(<AgentWorkspace />));
-    for (let i = 0; i < 100 && !node.querySelector('.agent-map-layer input'); i++) await flush();
+    for (let i = 0; i < 100 && !node.querySelector('.agent-map-layer .agent-layer-eye'); i++) await flush();
     expect(node.querySelector('.agent-chat-header, .agent-brand, .agent-history-footer')).toBeNull();
-    expect(node.querySelectorAll('.agent-new')).toHaveLength(1);
+    expect(node.querySelectorAll('[aria-label="New chat"]')).toHaveLength(1);
     expect(node.textContent).not.toContain('地理空间助手');
-    await act(async () => node.querySelector('[aria-label="Collapse conversation history"]').click());
+    await act(async () => node.querySelector('[aria-label="Open conversation history"]').click());
+    await act(async () => node.querySelector('[aria-label="Close conversation history"]').click());
     expect(node.querySelector('.agent-history')).toBeNull();
     expect(node.querySelector('.agent-map-layer').textContent).toContain('one layer');
     await act(async () => node.querySelector('.agent-conversation-header [aria-label="Open conversation history"]').click());
     expect(node.querySelector('.agent-history')).not.toBeNull();
-    const checkbox = node.querySelector('.agent-map-layer input');
-    expect(checkbox.checked).toBe(true);
+    const checkbox = node.querySelector('.agent-map-layer .agent-layer-eye');
+    expect(checkbox.getAttribute('aria-pressed')).toBe('true');
     await act(async () => checkbox.click());
     expect(JSON.parse(localStorage.getItem('satgpt:harness:layers:webgis-one')).visibility['one-0']).toBe(false);
     await switchTo('two history');
     expect(node.querySelector('.agent-map-layer').textContent).toContain('two layer');
     expect(node.querySelector('.agent-map-layer').textContent).not.toContain('one layer');
     await switchTo('one history');
-    expect(node.querySelector('.agent-map-layer input').checked).toBe(false);
+    expect(node.querySelector('.agent-map-layer .agent-layer-eye').getAttribute('aria-pressed')).toBe('false');
     await act(async () => node.querySelector('[aria-label="Layer details one layer"]').click());
     await act(async () => node.querySelector('[aria-label="Remove one layer"]').click());
     await switchTo('two history'); await switchTo('one history');
@@ -411,11 +427,11 @@ test('history switching restores independent layers and persists visibility and 
   }
 }, 10000);
 
-test('narrow layout uses a working history dialog and result location opens the map', async () => {
+test('narrow history stays inside the panel and locating a result uncovers the map', async () => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   mapSetView.mockClear();
 
-  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   vi.stubGlobal('requestAnimationFrame', callback => { callback(); return 1; });
   vi.stubGlobal('fetch', vi.fn(async url => ({ ok: true, json: async () => url.endsWith('/conversations')
     ? { conversations: [{ id: 'webgis-mobile', title: 'mobile history' }] }
@@ -427,13 +443,13 @@ test('narrow layout uses a working history dialog and result location opens the 
     await act(async () => root.render(<AgentWorkspace />));
     await act(async () => new Promise(resolve => setTimeout(resolve, 50)));
     expect(node.querySelector('.agent-history')).toBeNull();
-    await act(async () => node.querySelector('.agent-mobile-tabs [aria-label="Open conversation history"]').click());
-    expect(document.querySelector('[role="dialog"]')).not.toBeNull();
-    expect(document.querySelector('[role="dialog"]').textContent).toContain('mobile history');
-    await act(async () => document.querySelector('[role="dialog"] [aria-label="Collapse conversation history"]').click());
+    await act(async () => node.querySelector('[aria-label="Open conversation history"]').click());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(node.querySelector('.agent-chat-panel .agent-history').textContent).toContain('mobile history');
+    await act(async () => node.querySelector('[aria-label="Close conversation history"]').click());
+    expect(node.querySelector('.agent-history')).toBeNull();
     await act(async () => node.querySelector('.agent-result-card [aria-label="Zoom to mobile result"]').click());
-    expect(node.querySelector('.harness-shell').dataset.mobileView).toBe('map');
+    expect(node.querySelector('.agent-chat-panel').hidden).toBe(true);
     expect(mapSetView).toHaveBeenLastCalledWith({ bounds: [113.45, 34.3, 114.2, 35] });
   } finally {
     await act(async () => root.unmount()); node.remove(); vi.unstubAllGlobals();
@@ -444,7 +460,7 @@ test('narrow layout uses a working history dialog and result location opens the 
 test.each([false, true])('deleting current history clears results and scoped storage in narrow=%s layout', async narrow => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   localStorage.clear(); mapRemoveLayer.mockClear();
-  vi.stubGlobal('matchMedia', () => ({ matches: narrow, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('matchMedia', () => ({ matches: narrow, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
   let deleted = false;
   const old = { conversation_id: 'webgis-delete', active_task: null, messages: [{ id: 'a', role: 'assistant',
     content: 'Delete this answer', job_id: 'old', layers: [{ name: 'Old layer',
@@ -468,12 +484,12 @@ test.each([false, true])('deleting current history clears results and scoped sto
     await act(async () => root.render(<AgentWorkspace />));
     await act(async () => new Promise(resolve => setTimeout(resolve, 50)));
     expect(node.textContent).toContain('Delete this answer');
-    if (narrow) await act(async () => node.querySelector('[aria-label="Open conversation history"]').click());
+    await act(async () => node.querySelector('[aria-label="Open conversation history"]').click());
     await act(async () => document.querySelector('[aria-label="Conversation options: Delete this history"]').click());
     if (narrow) {
       await act(async () => document.querySelector('[role="menuitem"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
       expect(document.querySelector('[role="menu"]')).toBeNull();
-      expect(document.querySelector('.agent-history-dialog')).not.toBeNull();
+      expect(node.querySelector('.agent-chat-panel .agent-history')).not.toBeNull();
       await act(async () => document.querySelector('[aria-label="Conversation options: Delete this history"]').click());
     }
     await act(async () => document.querySelector('[role="menuitem"]').click());

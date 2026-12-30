@@ -1,7 +1,10 @@
+import { getByRole, getAllByRole } from '@testing-library/dom';
+import userEvent from '@testing-library/user-event';
 import React, { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import ModeRoot from './ModeRoot';
 import { FakeMap } from './map/tests/fakeMap';
+import { downloadMapSnapshot } from './utils/mapSnapshot';
 const state=vi.hoisted(()=>({mounts:{basic:0,agent:0},unmounts:{basic:0,agent:0}}));
 vi.mock('mapbox-gl',async()=>{
  const {FakeMap}=await import('./map/tests/fakeMap');
@@ -28,7 +31,15 @@ let node,root,observers,rect;
 beforeEach(()=>{
  globalThis.IS_REACT_ACT_ENVIRONMENT=true;FakeMap.instances=[];sessionStorage.clear();localStorage.clear();
  for(const group of [state.mounts,state.unmounts])group.basic=group.agent=0;
- observers=[];vi.stubGlobal('ResizeObserver',class {constructor(fn){this.fn=fn;this.disconnect=vi.fn();observers.push(this);}observe(){}});
+ observers=[];
+ vi.stubGlobal('ResizeObserver',class {
+   targets = new Set();
+   constructor(fn) { this.fn = fn; observers.push(this); }
+   observe(el) { this.targets.add(el); }
+   unobserve(el) { this.targets.delete(el); }
+   disconnect() { this.targets.clear(); }
+   notify() { this.fn([...this.targets].map(target => ({target, contentRect: target.getBoundingClientRect()})), this); }
+ });
  rect=vi.spyOn(HTMLElement.prototype,'getBoundingClientRect').mockReturnValue({left:0,top:58,right:1000,bottom:800,width:1000,height:742});
  node=document.createElement('div');document.body.appendChild(node);root=createRoot(node);
 });
@@ -48,22 +59,66 @@ test('one persistent branded workspace creates one map, preserves mode state and
  expect(state.mounts).toEqual({basic:1,agent:1});expect(state.unmounts).toEqual({basic:0,agent:0});
  expect(raw.remove).not.toHaveBeenCalled();expect(raw.view).toEqual(before);expect(raw.fitBounds).not.toHaveBeenCalled();expect(raw.easeTo).not.toHaveBeenCalled();
  expect(raw.resize).toHaveBeenCalled();expect(raw.controls).toHaveLength(1);
- const count=raw.resize.mock.calls.length;for(const observer of observers)observer.fn();await flush();expect(raw.resize.mock.calls.length).toBeGreaterThan(count);
+ const count=raw.resize.mock.calls.length;for(const observer of observers)observer.notify();await flush();expect(raw.resize.mock.calls.length).toBeGreaterThan(count);
  expect(node.querySelector('[aria-label="Save map image"]').disabled).toBe(false);
  await act(async()=>node.querySelector('[aria-label="Save map image"]').click());expect(raw.canvas.toDataURL).toHaveBeenCalledTimes(1);
  await act(async()=>root.unmount());root=createRoot(node);
  expect(raw.remove).toHaveBeenCalledTimes(1);expect(raw.events).toHaveLength(0);expect(raw.controls).toHaveLength(0);
- expect(observers.every(o=>o.disconnect.mock.calls.length>0)).toBe(true);
+ expect(observers.every(o=>o.targets.size===0)).toBe(true);
 });
 
 test('keyboard mode navigation, persistent Basic state and reserved settings remain available',async()=>{
  await act(async()=>root.render(<ModeRoot/>));await flush();
- await act(async()=>node.querySelector('[role=tablist]').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true})));await flush();
+ const user=userEvent.setup();
+ await act(async()=>{node.querySelector('[role=tab][aria-selected="true"]').focus();await user.keyboard('{ArrowRight}');});
+ await flush();
  expect(sessionStorage.getItem('satgpt:mode')).toBe('agent');expect(document.activeElement.dataset.mode).toBe('agent');
  await select('basic');expect(node.querySelector('[aria-label="Basic filter"]').value).toBe('retained');
  await act(async()=>node.querySelector('[aria-label="Settings"]').click());const dialog=document.querySelector('[role=dialog]');
  expect(dialog.querySelector('input').disabled).toBe(true);expect(dialog.querySelector('form')).toBeNull();
- await act(async()=>dialog.querySelector('[aria-label="Close settings"]').click());
+ expect(dialog.querySelector('input').type).toBe('password');
+ expect(dialog.querySelector('input').getAttribute('autocomplete')).toBe('off');
+ await act(async()=>getByRole(dialog,'button',{name:'Dismiss'}).click());
+});
+
+test('a pending map export cannot run twice, and a failed export can be retried', async () => {
+  await act(async () => root.render(<ModeRoot />));
+  const capture = getByRole(node, 'button', { name: 'Save map image' });
+  await act(async () => vi.waitFor(() => expect(capture.disabled).toBe(false)));
+  let failExport;
+  downloadMapSnapshot.mockClear().mockImplementationOnce(() => new Promise((_, reject) => { failExport = reject; }));
+  await act(async () => capture.click());
+  await act(async () => capture.click());
+  expect(downloadMapSnapshot).toHaveBeenCalledTimes(1);
+  await act(async () => failExport(new Error('Simulated export failure')));
+  expect(getByRole(node, 'alert').textContent).toContain('Map capture failed');
+  await act(async () => capture.click());
+  expect(downloadMapSnapshot).toHaveBeenCalledTimes(2);
+  expect(node.querySelector('[role=alert]')).toBeNull();
+});
+
+test('the tab list restores the last mode and keeps inactive panels inert', async () => {
+  sessionStorage.setItem('satgpt:mode', 'agent');
+  await act(async () => root.render(<ModeRoot />));
+  await act(async () => vi.dynamicImportSettled());
+  const user = userEvent.setup();
+  const tabs = getByRole(node, 'tablist', { name: 'Workspace mode' });
+  const agent = getByRole(tabs, 'tab', { name: 'Intelligent analysis' });
+  const basic = getByRole(tabs, 'tab', { name: 'Static layers' });
+  const panels = node.querySelectorAll('.satgpt-business-panel');
+  expect(panels).toHaveLength(2);
+  expect(getByRole(node, 'tabpanel')).toBe(panels[1]);
+  expect(agent.getAttribute('aria-controls')).toBe(panels[1].id);
+  expect(panels[0].hasAttribute('inert')).toBe(true);
+  await act(async () => { agent.focus(); await user.keyboard('{Home}'); });
+  expect(document.activeElement).toBe(basic);
+  expect(getByRole(node, 'tabpanel')).toBe(panels[0]);
+  expect(panels[1].hasAttribute('inert')).toBe(true);
+  expect(panels[0].hasAttribute('inert')).toBe(false);
+  await act(async () => user.keyboard('{End}'));
+  expect(document.activeElement).toBe(agent);
+  expect(getByRole(node, 'tabpanel')).toBe(panels[1]);
+  expect(state.mounts).toEqual({basic: 1, agent: 1});
 });
 
 test('the shared Help opens the interface tutorial in both modes and returns focus on dismissal', async () => {
@@ -73,16 +128,17 @@ test('the shared Help opens the interface tutorial in both modes and returns foc
   const canvas = node.querySelector('canvas');
   const map = FakeMap.instances[0];
   const view = { ...map.view };
-  expect(help.previousElementSibling.getAttribute('aria-label')).toBe('Save map image');
-  expect(help.nextElementSibling.getAttribute('aria-label')).toBe('Settings');
+  const actions = getAllByRole(node.querySelector('.satgpt-topbar-actions'), 'button').map(item => item.getAttribute('aria-label'));
+  expect(actions.slice(-3)).toEqual(['Save map image', 'Help', 'Settings']);
 
   for (const mode of ['basic', 'agent']) {
     await select(mode);
     await flush();
-    await act(async () => help.click());
+    await act(async () => {help.focus();help.click();});
     const guide = document.querySelector('[role="dialog"]');
     expect(guide.querySelector('h2').textContent).toBe('SATGPT User Guide');
     expect(guide.querySelector('h3').textContent).toBe('SATGPT Pro 2.0 Interface Overview');
+    expect(guide.textContent).toContain(mode === 'basic' ? 'Select a grid cell' : 'draw an area');
     const image = guide.querySelector('img');
     const link = guide.querySelector('a');
     expect(image.alt).toContain('Intelligent analysis');
@@ -90,11 +146,15 @@ test('the shared Help opens the interface tutorial in both modes and returns foc
     expect(link.textContent).toBe('Open full-size image');
     expect(link.href).toBe(image.src);
     expect(link.target).toBe('_blank');
+    expect(link.relList.contains('noopener')).toBe(true);
 
     if (mode === 'basic') {
-      await act(async () => guide.querySelector('[aria-label="Close help"]').click());
+      await act(async () => getByRole(guide, 'button', {name:'Dismiss'}).click());
     } else {
-      await act(async () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+      await act(async () => {
+        link.focus();
+        await userEvent.setup().keyboard('{Escape}');
+      });
     }
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await act(async () => vi.waitFor(() => expect(document.activeElement).toBe(help)));
@@ -108,11 +168,11 @@ test('hiding a narrow-screen map slot suspends capture and restores the same can
  await act(async()=>root.render(<ModeRoot/>));await flush();
  const raw=FakeMap.instances[0],canvas=node.querySelector('canvas');
  rect.mockReturnValue({left:0,top:100,right:0,bottom:100,width:0,height:0});
- for(const observer of observers)observer.fn();await flush();
+ for(const observer of observers)observer.notify();await flush();
  expect(node.querySelector('.satgpt-map-surface').style.visibility).toBe('hidden');
  expect(node.querySelector('[aria-label="Save map image"]').disabled).toBe(true);
  rect.mockReturnValue({left:0,top:100,right:390,bottom:844,width:390,height:744});
- for(const observer of observers)observer.fn();await flush();
+ for(const observer of observers)observer.notify();await flush();
  expect(node.querySelector('.satgpt-map-surface').style.width).toBe('390px');
  expect(node.querySelector('[aria-label="Save map image"]').disabled).toBe(false);
  expect(node.querySelector('canvas')).toBe(canvas);expect(FakeMap.instances).toHaveLength(1);expect(raw.remove).not.toHaveBeenCalled();
@@ -122,11 +182,12 @@ test('the shared basemap selector applies boundary and road settings on switch a
   await act(async () => root.render(<ModeRoot />));
   await vi.waitFor(() => expect(FakeMap.instances).toHaveLength(1));
   const raw = FakeMap.instances[0];
-  const selector = node.querySelector('select[aria-label="Basemap"]');
-  const choose = id => act(async () => {
-    selector.value = id;
-    selector.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  const selector = getByRole(node, 'button', { name: /Basemap$/ });
+  const open = () => act(async () => selector.click());
+  const choose = async name => {
+    await open();
+    await act(async () => getByRole(document.body, 'option', { name }).click());
+  };
   const boundaryIds = ['admin-1-boundary-bg', 'admin-0-boundary-bg', 'admin-1-boundary', 'admin-0-boundary', 'admin-0-boundary-disputed'];
   const roadLayers = [
     ['road-primary-case', 'line', 'road'], ['tunnel-primary', 'line', 'road'], ['bridge-primary', 'line', 'road'],
@@ -152,27 +213,29 @@ test('the shared basemap selector applies boundary and road settings on switch a
     for (const [id] of preservedLayers) expect(visibility(id), id).toBe('visible');
     expect(visibility('satellite')).toBe('visible');
   };
-  expect(Array.from(selector.options, option => option.text)).toEqual(['Default', 'Light', 'Satellite Streets', 'Outdoors']);
-  expect(selector.value).toBe('default');
+  await open();
+  expect(getAllByRole(document.body, 'option').map(item => item.textContent)).toEqual(['Default', 'Light', 'Satellite Streets', 'Outdoors']);
+  await act(async () => userEvent.setup().keyboard('{Escape}'));
+  expect(selector.textContent).toBe('Default');
   await finishStyle();
   checkVisibility('visible');
-  for (const [id, style] of [['light', 'light-v11'], ['satellite-streets', 'satellite-streets-v12'], ['outdoors', 'outdoors-v12']]) {
-    await choose(id);
+  for (const [label, style] of [['Light', 'light-v11'], ['Satellite Streets', 'satellite-streets-v12'], ['Outdoors', 'outdoors-v12']]) {
+    await choose(label);
     expect(selector.disabled).toBe(true);
     expect(raw.setStyle).toHaveBeenLastCalledWith(`mapbox://styles/mapbox/${style}`, { diff: false });
     await finishStyle();
-    expect(selector.value).toBe(id);
-    checkVisibility('none', id === 'satellite-streets' ? 'none' : 'visible');
+    expect(selector.textContent).toBe(label);
+    checkVisibility('none', label === 'Satellite Streets' ? 'none' : 'visible');
   }
-  await choose('default');
+  await choose('Default');
   await finishStyle();
-  expect(selector.value).toBe('default');
+  expect(selector.textContent).toBe('Default');
   checkVisibility('visible');
-  await choose('satellite-streets');
+  await choose('Satellite Streets');
   await finishStyle();
   await select('agent');
-  expect(selector.value).toBe('satellite-streets');
-  await choose('outdoors');
+  expect(selector.textContent).toBe('Satellite Streets');
+  await choose('Outdoors');
   const styleRequests = raw.setStyle.mock.calls.length;
   await act(async () => raw.fire('error', { error: new Error('Simulated tile error'), sourceId: 'tile-source' }));
   expect(raw.setStyle).toHaveBeenCalledTimes(styleRequests);
@@ -180,7 +243,7 @@ test('the shared basemap selector applies boundary and road settings on switch a
   expect(raw.setStyle).toHaveBeenLastCalledWith('mapbox://styles/mapbox/satellite-streets-v12', { diff: false });
   expect(selector.disabled).toBe(true);
   await finishStyle();
-  expect(selector.value).toBe('satellite-streets');
+  expect(selector.textContent).toBe('Satellite Streets');
   expect(selector.disabled).toBe(false);
   checkVisibility('none', 'none');
   expect(node.querySelector('[role="alert"]').textContent).toMatch(/Unable to switch basemaps/);

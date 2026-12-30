@@ -1,8 +1,12 @@
 import { isActiveTask } from '../taskStatus';
 import React, { useRef, useState } from 'react';
-import { ChevronsLeft, Loader2, Plus } from 'lucide-react';
-import { Button } from '../ui/button';
-import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../ui/dialog';
+import {
+  ActionButton, Button, ButtonGroup, Content, Dialog, DialogContainer, Heading, InlineAlert,
+  ProgressCircle, StatusLight, Text,
+} from '@react-spectrum/s2';
+import { style } from '@react-spectrum/s2/style' with { type: 'macro' };
+import Close from '@react-spectrum/s2/icons/Close';
+import Add from '@react-spectrum/s2/icons/Add';
 import ConversationActions from './ConversationActions';
 
 function groupedConversations(conversations) {
@@ -21,8 +25,6 @@ export default function ConversationSidebar({ conversations, currentId, disabled
   const [deleting, setDeleting] = useState(false);
   const [failed, setFailed] = useState(false);
   const submitting = useRef(false);
-  const cancelButton = useRef(null);
-  const deleteButton = useRef(null);
   const newChatButton = useRef(null);
   const confirmDelete = async () => {
     if (submitting.current) return;
@@ -30,7 +32,11 @@ export default function ConversationSidebar({ conversations, currentId, disabled
     setDeleting(true);
     setFailed(false);
     try {
-      if (await onDelete(selected.id)) setSelected(null);
+      if (await onDelete(selected.id)) {
+        setSelected(null);
+        // The invoking row is gone. Return focus to the nearest stable action.
+        window.requestAnimationFrame(() => newChatButton.current?.focus());
+      }
       else setFailed(true);
     } catch {
       setFailed(true);
@@ -39,13 +45,22 @@ export default function ConversationSidebar({ conversations, currentId, disabled
       setDeleting(false);
     }
   };
-  return <aside className="agent-history" aria-label="Conversation history">
+  return <aside className="agent-history" aria-label="Conversation history" onKeyDown={event => {
+    if (event.key === 'Escape' && !event.defaultPrevented && event.currentTarget.contains(event.target) && onCollapse) {
+      event.stopPropagation();
+      onCollapse();
+    }
+  }}>
     <div className="agent-history-header">
       <h2>Conversations</h2>
-      <Button ref={newChatButton} type="button" variant="ghost" size="icon" className="agent-new" onClick={onNew}
-        disabled={disabled} aria-label="New chat" title="New chat"><Plus size={18} /></Button>
-      {onCollapse ? <Button ref={collapseButtonRef} type="button" variant="ghost" size="icon" className="agent-history-close"
-        aria-label="Collapse conversation history" aria-expanded={true} title="Collapse conversation history" onClick={onCollapse}><ChevronsLeft size={18} /></Button> : null}
+      <ActionButton ref={newChatButton} size="S" isQuiet onPress={onNew} isDisabled={disabled} aria-label="New chat">
+        <Add />
+      </ActionButton>
+      {onCollapse && <ActionButton ref={collapseButtonRef} size="S" isQuiet
+        aria-label="Close conversation history"
+        onPress={onCollapse}>
+        <Close />
+      </ActionButton>}
     </div>
     <nav className="agent-conversations" aria-label="Conversations">
       {conversations.length === 0 ? <p className="agent-history-empty">Your conversations will appear here</p> : null}
@@ -56,35 +71,35 @@ export default function ConversationSidebar({ conversations, currentId, disabled
         const statusLabel = { queued: 'Queued', starting: 'Starting', running: 'Running',
           cancelling: 'Stopping', cleaning: 'Finishing' }[item.task_status];
         return <div key={item.id} className="agent-conversation-row">
-        <button type="button" disabled={disabled && item.id !== currentId}
-        className={`agent-conversation ${item.id === currentId ? 'is-current' : ''}`}
-        aria-current={item.id === currentId ? 'page' : undefined} onClick={() => onSelect(item.id)} title={item.title}>
-        <span className="agent-conversation-title">{item.title}</span>
-        {active ? <span className="agent-conversation-status" role="status" aria-label={statusLabel} title={statusLabel}>
-          <Loader2 size={14} className="agent-spin" aria-hidden="true" />
-        </span> : item.unread && item.id !== currentId ? <span className="agent-conversation-unread" role="status" aria-label="Unread response" title="New response" /> : null}
-        </button>
-        {onDelete ? <ConversationActions title={item.title} disabled={disabled || active}
-          onDelete={trigger => { deleteButton.current = trigger; setFailed(false); setSelected(item); }} /> : null}
+          <ActionButton isQuiet isDisabled={disabled && item.id !== currentId} aria-label={item.title}
+            UNSAFE_className={`agent-conversation ${item.id === currentId ? 'is-current' : ''}`}
+            aria-current={item.id === currentId ? 'page' : undefined} onPress={() => onSelect(item.id)}>
+            <Text><span className="agent-conversation-line">
+              <span className="agent-conversation-title" title={item.title}>{item.title}</span>
+              {active ? <span role="status" aria-label={statusLabel}>
+                <ProgressCircle size="S" isIndeterminate aria-label={statusLabel} />
+              </span> : item.unread && item.id !== currentId ? <StatusLight variant="informative" role="status" size="S" aria-label="Unread response" /> : null}
+            </span></Text>
+          </ActionButton>
+          {onDelete && <ConversationActions title={item.title} disabled={disabled || active}
+            onDelete={() => { setFailed(false); setSelected(item); }} />}
         </div>;
       })}</section>)}
     </nav>
-    <Dialog open={Boolean(selected)} onOpenChange={open => { if (!open && !submitting.current) setSelected(null); }}>
-      <DialogContent className="agent-delete-dialog" onOpenAutoFocus={event => {
-        event.preventDefault();
-        cancelButton.current?.focus();
-      }} onCloseAutoFocus={event => {
-        event.preventDefault();
-        (deleteButton.current?.isConnected ? deleteButton.current : newChatButton.current)?.focus();
-      }}>
-        <DialogTitle>Delete conversation?</DialogTitle>
-        <DialogDescription>This will delete “{selected?.title}” from your conversation history. This cannot be undone.</DialogDescription>
-        {failed ? <p role="alert" className="agent-delete-error">{deleteError || 'Unable to delete the conversation. Please try again.'}</p> : null}
-        <div className="agent-delete-actions">
-          <Button ref={cancelButton} type="button" variant="outline" disabled={deleting} onClick={() => setSelected(null)}>Cancel</Button>
-          <Button type="button" variant="destructive" disabled={deleting} onClick={confirmDelete}>{deleting ? 'Deleting…' : 'Delete'}</Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+    <DialogContainer onDismiss={() => { if (!submitting.current) setSelected(null); }}>
+      {selected && <Dialog size="S" isKeyboardDismissDisabled={deleting} UNSAFE_className="agent-delete-dialog">
+        <Heading slot="title">Delete conversation?</Heading>
+        <Content>
+          <p>This will delete “{selected.title}” from your conversation history. This cannot be undone.</p>
+          {failed && <InlineAlert styles={style({ width: 'full' })} variant="negative" fillStyle="subtleFill">
+            <Content>{deleteError || 'Unable to delete the conversation. Please try again.'}</Content>
+          </InlineAlert>}
+        </Content>
+        <ButtonGroup>
+          <Button autoFocus variant="secondary" isDisabled={deleting} onPress={() => setSelected(null)}>Cancel</Button>
+          <Button variant="negative" isDisabled={deleting} onPress={confirmDelete}>{deleting ? 'Deleting…' : 'Delete'}</Button>
+        </ButtonGroup>
+      </Dialog>}
+    </DialogContainer>
   </aside>;
 }

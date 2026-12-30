@@ -1,4 +1,5 @@
 import React, { lazy, Suspense, useState } from 'react';
+import { Content, InlineAlert, ProgressCircle, TabPanel, Tabs } from '@react-spectrum/s2';
 import App from './App';
 import { AoiLibraryProvider } from './aoi/AoiLibraryContext';
 import { AppProvider } from './context/AppContext';
@@ -26,22 +27,33 @@ function Workspace({ mode, changeMode, agentVisited }) {
     finally { setCapturing(false); }
   };
   return <div className="satgpt-root" data-mode={mode}>
-    <WorkspaceHeader mode={mode} onModeChange={changeMode} canCapture={canCapture} capturing={capturing} onCapture={capture}
-      basemaps={map.basemaps} basemapId={map.basemapId} canChangeBasemap={map.ready && !map.basemapSwitching}
-      basemapSwitching={map.basemapSwitching} onBasemapChange={map.changeBasemap}
-      captureHint="Show the map workspace to capture an image" />
-    {map.basemapError || captureError ? <div className="satgpt-capture-error" role="alert">{map.basemapError || captureError}</div> : null}
-    <main className="satgpt-mode-content">
-      <SharedMapSurface />
-      <div className="satgpt-business-panel satgpt-basic-panel" hidden={mode !== 'basic'} role="tabpanel" id="satgpt-panel-basic" aria-labelledby="satgpt-tab-basic">
-        <App active={mode === 'basic'} />
-      </div>
-      {agentVisited ? <div className="satgpt-business-panel satgpt-agent-panel" hidden={mode !== 'agent'} role="tabpanel" id="satgpt-panel-agent" aria-labelledby="satgpt-tab-agent">
-        <Suspense fallback={<div className="satgpt-mode-loading" role="status">Loading intelligent analysis…</div>}>
-          <HarnessApp active={mode === 'agent'} />
-        </Suspense>
-      </div> : null}
-    </main>
+    {/* The shared map must stay outside the tab collection and follow the active viewport. */}
+    <SharedMapSurface />
+    <Tabs aria-label="Workspace mode" selectedKey={mode} onSelectionChange={changeMode}
+      UNSAFE_className="satgpt-workspace">
+      <WorkspaceHeader mode={mode} canCapture={canCapture} capturing={capturing} onCapture={capture}
+        basemaps={map.basemaps} basemapId={map.basemapId} canChangeBasemap={map.ready && !map.basemapSwitching}
+        basemapSwitching={map.basemapSwitching} onBasemapChange={map.changeBasemap}
+        captureHint="Show the map workspace to capture an image" />
+      <main className="satgpt-mode-content">
+        <TabPanel id="basic" shouldForceMount UNSAFE_className="satgpt-business-panel satgpt-basic-panel">
+          <App active={mode === 'basic'} />
+        </TabPanel>
+        <TabPanel id="agent" shouldForceMount UNSAFE_className="satgpt-business-panel satgpt-agent-panel">
+          {agentVisited && <Suspense fallback={<div className="satgpt-mode-loading">
+            <ProgressCircle size="S" isIndeterminate aria-label="Loading intelligent analysis" />
+            Loading intelligent analysis…
+          </div>}>
+            <HarnessApp active={mode === 'agent'} />
+          </Suspense>}
+        </TabPanel>
+      </main>
+    </Tabs>
+    {(map.basemapError || captureError) && <div className="satgpt-capture-error">
+      <InlineAlert variant="negative" fillStyle="subtleFill">
+        <Content>{map.basemapError || captureError}</Content>
+      </InlineAlert>
+    </div>}
   </div>;
 }
 export default function ModeRoot() {

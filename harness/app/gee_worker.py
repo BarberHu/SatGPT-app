@@ -376,10 +376,10 @@ def resolve_inputs(ee, payload):
 def execute(payload: dict) -> dict:
     operation = payload.get("operation")
     if operation in ('geo_search', 'geo_info'):
-        from geo_index import get, metadata, search
+        from geo_index import info, search
         if operation == 'geo_search':
             return search(payload['geo_context'], payload['filters'])
-        return {**metadata(get(payload['geo_context'], payload['data_ref'])), 'status': 'ready'}
+        return {**info(payload['geo_context'], payload['data_ref']), 'status': 'ready'}
     if operation == 'road_flood':
         from flood_results import load
         from osm_raster_analysis import write_layer

@@ -85,6 +85,7 @@ class FloodRoadTests(unittest.TestCase):
     def test_only_durable_completed_results_enter_the_prompt_as_summaries(self):
         with TemporaryDirectory() as tmp:
             controller = object.__new__(TaskController)
+            controller.store = SimpleNamespace(backend='sqlite')
             controller.state = Path(tmp)
             owner, cid, job = 'owner', 'conversation', '1' * 32
             region = {'type': 'Polygon', 'coordinates': [[[0, 0], [1, 0], [1, 1], [0, 0]]]}

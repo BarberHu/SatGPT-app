@@ -240,6 +240,7 @@ export const buildAoiFromGeoJSON = (input, overrides = {}) => {
     geojson: {
       type: 'Feature',
       properties: {
+        ...(input?.type === 'Feature' && input.properties),
         id,
         source: overrides.source || 'upload',
         label: overrides.label || 'Uploaded scope',

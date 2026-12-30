@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event';
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import ConversationSidebar from './ConversationSidebar';
@@ -25,10 +26,10 @@ function Probe({ visible = true }) {
   const chat = useAgentChat({ visible });
   return <ConversationSidebar conversations={chat.conversations} currentId={chat.conversationId} onSelect={() => {}} />;
 }
-const row = id => node.querySelector(`[title="${id}"]`);
+const row = id => node.querySelector(`.agent-conversation[aria-label="${id}"]`);
 async function openDelete(title) {
   await act(async () => node.querySelector(`[aria-label="Conversation options: ${title}"]`).click());
-  await act(async () => node.querySelector('[role="menuitem"]').click());
+  await act(async () => document.querySelector('[role="menuitem"]').click());
 }
 
 test('history is text-only; work uses spinners and only unread non-current chats have dots', async () => {
@@ -38,8 +39,8 @@ test('history is text-only; work uses spinners and only unread non-current chats
       { id: 'waiting', title: 'Waiting chat', task_status: 'queued' }, { id: 'unread', title: 'New answer', unread: true }]} />));
   expect(row('History').querySelector('svg, i, [role=status]')).toBeNull();
   expect(row('History').getAttribute('aria-current')).toBe('page');
-  expect(row('Running chat').querySelector('.agent-spin')).not.toBeNull();
-  expect(row('Waiting chat').querySelector('.agent-spin')).not.toBeNull();
+  expect(row('Running chat').querySelector('[role="progressbar"]')).not.toBeNull();
+  expect(row('Waiting chat').querySelector('[role="progressbar"]')).not.toBeNull();
   expect(row('Running chat').querySelector('[role=status]').textContent).toBe('');
   expect(row('Waiting chat').querySelector('[role=status]').textContent).toBe('');
   expect(row('New answer').querySelector('[aria-label="Unread response"]')).not.toBeNull();
@@ -56,6 +57,7 @@ test('delete is a separate accessible button, asks for confirmation and Cancel p
   await openDelete('History');
   const dialog = document.querySelector('.agent-delete-dialog');
   expect(dialog.textContent).toContain('History');
+  await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(document.activeElement.textContent).toBe('Cancel');
   expect(onSelect).not.toHaveBeenCalled();
   expect(onDelete).not.toHaveBeenCalled();
@@ -92,6 +94,23 @@ test.each(['running', 'queued'])('delete is disabled for a %s conversation', asy
   expect(document.querySelector('.agent-delete-dialog')).toBeNull();
 });
 
+test('a background task closes an open delete menu and completion keeps it closed', async () => {
+  const remove = vi.fn();
+  const render = status => act(async () => root.render(<ConversationSidebar onDelete={remove}
+    conversations={[{ id: 'old', title: 'History', task_status: status }]} />));
+  await render(null);
+  const trigger = node.querySelector('[aria-label="Conversation options: History"]');
+  await act(async () => trigger.click());
+  expect(document.querySelector('[role="menu"]')).not.toBeNull();
+  await render('running');
+  expect(trigger.disabled).toBe(true);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  await render(null);
+  expect(trigger.disabled).toBe(false);
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(remove).not.toHaveBeenCalled();
+});
+
 test('the row menu supports keyboard opening, Escape, outside click and focus restoration', async () => {
   const onSelect = vi.fn();
   await act(async () => root.render(<ConversationSidebar onSelect={onSelect} onDelete={vi.fn()}
@@ -104,15 +123,19 @@ test('the row menu supports keyboard opening, Escape, outside click and focus re
   expect(trigger.getAttribute('aria-expanded')).toBe('true');
   expect(document.activeElement.getAttribute('role')).toBe('menuitem');
   await act(async () => document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
-  expect(node.querySelector('[role="menu"]')).toBeNull();
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(document.activeElement).toBe(trigger);
   await act(async () => trigger.click());
-  await act(async () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
-  expect(node.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(document.body));
+  expect(document.querySelector('[role="menu"]')).toBeNull();
   expect(onSelect).not.toHaveBeenCalled();
   await act(async () => trigger.click());
-  await act(async () => node.querySelector('[role="menuitem"]').dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true })));
-  expect(node.querySelector('[role="menu"]')).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(document.querySelector('[role="menu"]').contains(document.activeElement)).toBe(true);
+  await act(async () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).tab());
+  await act(async () => vi.advanceTimersByTimeAsync(100));
+  expect(document.querySelector('[role="menu"]')).toBeNull();
 });
 
 test('history groups use actual local dates and leave invalid or future dates unlabelled', async () => {
@@ -137,11 +160,11 @@ test('background completion refreshes the badge without switching chats and stop
       latest_task: { id: 'background-job', status } }, { id: 'webgis-two', title: 'Current' },
   ] }));
   await act(async () => root.render(<Probe />));
-  expect(row('Background').querySelector('.agent-spin')).not.toBeNull();
+  expect(row('Background').querySelector('[role="progressbar"]')).not.toBeNull();
   expect(row('Current').getAttribute('aria-current')).toBe('page');
   status = 'completed';
   await act(async () => vi.advanceTimersByTimeAsync(3000));
-  expect(row('Background').querySelector('.agent-spin')).toBeNull();
+  expect(row('Background').querySelector('[role="progressbar"]')).toBeNull();
   expect(row('Background').querySelector('[aria-label="Unread response"]')).not.toBeNull();
   expect(row('Current').getAttribute('aria-current')).toBe('page');
   expect(chatApi.list).toHaveBeenCalledTimes(2);

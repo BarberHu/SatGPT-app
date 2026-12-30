@@ -1,3 +1,4 @@
+import { fitWorkspaceBounds } from './workspaceFit';
 /** A scoped Mapbox extension port for Basic's draw/grid/terrain algorithms.
  * This is the only escape hatch from the engine-neutral application API. It
  * namespaces all owned sources/layers, gates interaction and view intent, and
@@ -159,7 +160,7 @@ export class BasicMapPort {
   }
   camera() { const center = this.map.getCenter(); return JSON.stringify([center.lng, center.lat, this.map.getZoom(), this.map.getBearing(), this.map.getPitch()]); }
   createViewLease() { const epoch = this.epoch, camera = this.camera(); return { fitBounds: (...args) => { if (epoch === this.epoch && camera === this.camera()) this.fitBounds(...args); } }; }
-  fitBounds(...args) { if (this.active && !this.disposed) this.map.fitBounds(...args); return this.port; }
+  fitBounds(...args) { if (this.active && !this.disposed) fitWorkspaceBounds(this.map, ...args); return this.port; }
   flyTo(...args) { if (this.active && !this.disposed) this.map.flyTo(...args); return this.port; }
   easeTo(...args) { if (this.active && !this.disposed) this.map.easeTo(...args); return this.port; }
   jumpTo(...args) { if (this.active && !this.disposed) this.map.jumpTo(...args); return this.port; }

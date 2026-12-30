@@ -1,8 +1,18 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
-import * as Dialog from '@radix-ui/react-dialog';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  ActionButton, Button, ButtonGroup, Checkbox, Content, CustomDialog, DialogContainer, FileTrigger, Form,
+  Heading, InlineAlert, Menu, MenuItem, MenuTrigger, SearchField, StatusLight, Text, TextField,
+} from '@react-spectrum/s2';
+import { style } from '@react-spectrum/s2/style' with { type: 'macro' };
+import FolderOpen from '@react-spectrum/s2/icons/FolderOpen';
+import DataUpload from '@react-spectrum/s2/icons/DataUpload';
+import Close from '@react-spectrum/s2/icons/Close';
+import More from '@react-spectrum/s2/icons/More';
+import Refresh from '@react-spectrum/s2/icons/Refresh';
 import { useAoiLibrary } from './AoiLibraryContext';
 import { aoiSnapshot, exportAoiGeoJSON, newAoiId, snapshotFromRecord } from './snapshot.js';
 import { formatGeometryArea, geometryAreaSquareMeters } from '../utils/geometryArea';
+import BrowserImport from '../workspace/BrowserImport.jsx';
 import './areas.css';
 
 export default function AreaControls({ current, scopeKey, disabled, onUse, onEdit, onLocate, onClear,
@@ -11,9 +21,6 @@ export default function AreaControls({ current, scopeKey, disabled, onUse, onEdi
   const [view, setView] = useState(null), [draft, setDraft] = useState(null), [label, setLabel] = useState('');
   const [target, setTarget] = useState(null), [search, setSearch] = useState(''), [deleted, setDeleted] = useState(false);
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [busy, setBusy] = useState(false);
-  const [secondaryOpen, setSecondaryOpen] = useState(false);
-  const secondaryId = useId();
-  useEffect(() => { setSecondaryOpen(false); }, [scopeKey, current?.id]);
   const saveId = useRef(null), operation = useRef(0), scope = useRef(scopeKey);
   scope.current = scopeKey;
   useEffect(() => { operation.current++; setView(null); setBusy(false); setError(''); setNotice(''); }, [scopeKey]);
@@ -32,7 +39,7 @@ export default function AreaControls({ current, scopeKey, disabled, onUse, onEdi
   const save = asNew => run(async stillCurrent => {
     const record = await library.save(draft, { label, id: !asNew && target ? target.id : saveId.current,
       expectedRevision: !asNew && target ? target.revision : undefined });
-    if (stillCurrent()) { setNotice(`“${record.label}” saved locally. Choose Use in Saved areas to apply it.`); setView(historyOnly ? null : 'library'); }
+    if (stillCurrent()) { setNotice(`“${record.label}” saved${library.server ? ' to the server' : ' locally'}. Choose Use in Saved areas to apply it.`); setView(historyOnly ? null : 'library'); }
   });
   const exportArea = row => {
     const data = exportAoiGeoJSON(row);
@@ -41,8 +48,8 @@ export default function AreaControls({ current, scopeKey, disabled, onUse, onEdi
     document.body.appendChild(link); link.click(); link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
-  const importFile = async event => {
-    const file = event.target.files?.[0]; event.target.value = '';
+  const importFile = async files => {
+    const file = files?.[0];
     if (!file) return;
     const owner = scope.current, token = ++operation.current;
     try {
@@ -60,50 +67,104 @@ export default function AreaControls({ current, scopeKey, disabled, onUse, onEdi
   const rows = library.records.filter(row => Boolean(row.deleted_at) === deleted && row.label.toLowerCase().includes(search.toLowerCase()));
   const duplicate = draft && library.records.some(row => !row.deleted_at && row.id !== target?.id
     && JSON.stringify(row.geojson.geometry) === JSON.stringify(draft.geojson.geometry));
+  const close = () => {
+    if (view === 'import' && busy) return;
+    operation.current++;
+    setView(null);
+    setBusy(false);
+    setError('');
+  };
+  const showLibrary = () => { setView('library'); setError(''); library.reload(); };
+  const boundaryLabel = outlineVisible ? 'Hide boundary' : 'Show boundary';
+  const canSave = !busy && Boolean(label.trim()) && library.ready;
+  const hasActions = !historyOnly && current && (onToggleOutline || onClear);
   return <div className="aoi-controls">
-    {!historyOnly ? <button type="button" disabled={disabled} onClick={() => { setView('library'); setError(''); library.reload(); }}>Saved areas</button> : null}
-    {current ? <button type="button" disabled={disabled || !library.ready} onClick={() => startSave(current,
-      historyOnly ? null : current.edit_ref || current.aoi_ref)}>{historyOnly ? 'Save this area' : 'Save area'}</button> : null}
-    {!historyOnly && !hideEditAction && current && onEdit ? <button type="button" disabled={disabled} onClick={() => { try { onEdit(current); } catch (e) { setNotice(e.message); } }}>Edit area</button> : null}
-    {compact && !historyOnly && current && (onToggleOutline || onClear) ? <button type="button" disabled={disabled}
-      aria-label="More area actions" title="More area actions" aria-expanded={secondaryOpen} aria-controls={secondaryId} onClick={() => setSecondaryOpen(open => !open)}>More</button> : null}
-    <div id={secondaryId} className={`aoi-secondary-actions${compact ? ' is-compact' : ''}`} hidden={compact && !secondaryOpen}>
-      {!historyOnly && current && onToggleOutline ? <button type="button" disabled={disabled} onClick={onToggleOutline}>{outlineVisible ? 'Hide boundary' : 'Show boundary'}</button> : null}
-      {!historyOnly && current && onClear ? <button type="button" disabled={disabled} onClick={onClear}>Remove selection</button> : null}
-    </div>
-    {notice ? <small role="status">{notice}</small> : null}
-    <Dialog.Root open={Boolean(view)} onOpenChange={open => { if (!open) { operation.current++; setView(null); setBusy(false); } }}>
-      <Dialog.Portal><Dialog.Overlay className="aoi-dialog-overlay" /><Dialog.Content className="aoi-dialog">
-        <div className="aoi-dialog-header"><Dialog.Title>{view === 'save' ? 'Save area' : 'Saved areas'}</Dialog.Title>
-        <Dialog.Description>Saved in this browser for this site. Export GeoJSON to keep a backup or move an area to another device.</Dialog.Description>
-        <Dialog.Close className="aoi-close" aria-label="Close saved areas">×</Dialog.Close></div>
-        {error || library.error ? <p role="alert">{error || library.error}</p> : null}
-        {view === 'save' ? <form className="aoi-save-form" onSubmit={event => { event.preventDefault(); event.stopPropagation(); save(false); }}>
-          <label>Area name<input autoFocus value={label} maxLength={100} onChange={e => setLabel(e.target.value)} /></label>
-          <p>{draft && formatGeometryArea(geometryAreaSquareMeters(draft.geojson.geometry))} · {draft?.source}</p>
-          {duplicate ? <p>The same geometry is already in Saved areas. You can keep a separate named copy.</p> : null}
-          <div className="aoi-actions"><button type="submit" disabled={busy || !label.trim() || !library.ready}>{busy ? 'Saving…' : target ? 'Save changes' : 'Save locally'}</button>
-            {target ? <button type="button" disabled={busy || !label.trim()} onClick={() => save(true)}>Save as new</button> : null}
-            <button type="button" disabled={busy} onClick={() => setView(historyOnly ? null : 'library')}>Cancel</button></div>
-        </form> : <>
-          <div className="aoi-toolbar"><input aria-label="Find a saved area" placeholder="Find an area" value={search} onChange={e => setSearch(e.target.value)} />
-            <label><input type="checkbox" checked={deleted} onChange={e => setDeleted(e.target.checked)} />Show deleted</label>
-            <label className="aoi-import">Import GeoJSON<input type="file" aria-label="Import saved area GeoJSON" accept=".json,.geojson" onChange={importFile} disabled={busy || !library.ready} /></label>
-            <button type="button" disabled={busy} onClick={() => run(async () => { await (library.retry || library.reload)(); })}>Retry / refresh</button></div>
-          {!library.ready ? <p role="status">Saved areas are not available yet. Original data has been kept.</p> : null}
-          {library.ready && !rows.length ? <p>No {deleted ? 'deleted' : 'saved'} areas found.</p> : null}
-          <div className="aoi-list">{rows.map(row => <article key={row.id} aria-label={`Saved area ${row.label}`}>
-            <strong>{row.label}</strong><small>{formatGeometryArea(geometryAreaSquareMeters(row.geojson.geometry))} · {row.source} · {new Date(row.updated_at).toLocaleDateString('en-US')}</small>
-            <div className="aoi-actions">{row.deleted_at ? <button type="button" disabled={busy} onClick={() => run(async () => { await library.restore(row); })}>Restore</button> : <>
-              <button type="button" disabled={busy || !onUse} onClick={() => use(row, false)}>Use</button>
-              <button type="button" disabled={busy || !onLocate} onClick={() => onLocate?.(snapshotFromRecord(row))}>Locate</button>
-              <button type="button" disabled={busy || !onEdit} onClick={() => use(row, true)}>Edit on map</button>
-              <button type="button" disabled={busy} onClick={() => startSave(row, { id: row.id, revision: row.revision })}>Rename</button>
-              <button type="button" disabled={busy} onClick={() => run(async () => { await library.remove(row); })}>Delete</button>
-            </>}<button type="button" onClick={() => exportArea(row)}>Export GeoJSON</button></div>
-          </article>)}</div>
-        </>}
-      </Dialog.Content></Dialog.Portal>
-    </Dialog.Root>
+    {!historyOnly && <ActionButton size="S" isDisabled={disabled} onPress={showLibrary}>
+      <FolderOpen /><Text>Saved areas</Text>
+    </ActionButton>}
+    {current && <ActionButton size="S" isDisabled={disabled || !library.ready} onPress={() => startSave(current,
+      historyOnly ? null : current.edit_ref || current.aoi_ref)}>{historyOnly ? 'Save this area' : 'Save area'}</ActionButton>}
+    {!historyOnly && !hideEditAction && current && onEdit && <ActionButton size="S" isDisabled={disabled}
+      onPress={() => { try { onEdit(current); } catch (e) { setNotice(e.message); } }}>Edit area</ActionButton>}
+    {hasActions && (compact ? <MenuTrigger key={`${scopeKey}:${current.id}`}>
+      <ActionButton size="S" isDisabled={disabled} aria-label="More area actions"><More /></ActionButton>
+      <Menu aria-label="Area actions" onAction={key => key === 'outline' ? onToggleOutline() : onClear()}>
+        {onToggleOutline && <MenuItem id="outline">{boundaryLabel}</MenuItem>}
+        {onClear && <MenuItem id="remove">Remove selection</MenuItem>}
+      </Menu>
+    </MenuTrigger> : <>
+      {onToggleOutline && <ActionButton isQuiet size="S" isDisabled={disabled} onPress={onToggleOutline}>{boundaryLabel}</ActionButton>}
+      {onClear && <ActionButton isQuiet size="S" isDisabled={disabled} onPress={onClear}>Remove selection</ActionButton>}
+    </>)}
+    {!view && notice && <small role="status">{notice}</small>}
+    <DialogContainer onDismiss={close}>
+      {view && <CustomDialog size={view === 'save' ? 'M' : 'L'} isDismissible={view !== 'import' || !busy} UNSAFE_className="aoi-dialog">
+        <div className="aoi-heading">
+          <Heading slot="title">{view === 'save' ? 'Save area' : view === 'import' ? 'Import browser data' : 'Saved areas'}</Heading>
+          <ActionButton isQuiet aria-label="Close saved areas" isDisabled={view === "import" && busy} onPress={close}><Close /></ActionButton>
+        </div>
+        <div className="aoi-body">
+          {view === 'import' ? <BrowserImport onBack={showLibrary} onBusy={setBusy} refresh={library.reload} /> : <>
+          <p>{library.server ? 'Saved on the server for this anonymous browser session. Clearing site cookies removes access. Export GeoJSON to keep a copy.'
+            : 'Saved in this browser for this site. Export GeoJSON to keep a backup or move an area to another device.'}</p>
+          {(error || library.error) && <InlineAlert styles={style({ width: 'full' })} variant="negative" fillStyle="subtleFill">
+            <Content>{error || library.error}</Content>
+          </InlineAlert>}
+          {view === 'save' ? <Form UNSAFE_className="aoi-save-form" onSubmit={event => {
+            event.preventDefault();
+            event.stopPropagation();
+            if (canSave) save(false);
+          }}>
+            <TextField label="Area name" autoFocus value={label} maxLength={100} isRequired
+              styles={style({width: 'full'})} onChange={setLabel} />
+            <p>{draft && formatGeometryArea(geometryAreaSquareMeters(draft.geojson.geometry))} · {draft?.source}</p>
+            {duplicate && <p>The same geometry is already in Saved areas. You can keep a separate named copy.</p>}
+            <ButtonGroup>
+              <Button type="submit" variant="accent" isDisabled={!canSave}>{busy ? 'Saving…' : target ? 'Save changes' : library.server ? 'Save to server' : 'Save locally'}</Button>
+              {target && <Button type="button" variant="secondary" isDisabled={!canSave} onPress={() => save(true)}>Save as new</Button>}
+              <Button type="button" variant="secondary" isDisabled={busy} onPress={() => setView(historyOnly ? null : 'library')}>Cancel</Button>
+            </ButtonGroup>
+          </Form> : <>
+            <div className="aoi-toolbar">
+              <SearchField aria-label="Find a saved area" placeholder="Find an area" value={search} onChange={setSearch}
+                styles={style({ flexGrow: 1, minWidth: 0 })} />
+              <Checkbox isEmphasized isSelected={deleted} onChange={setDeleted}>Show deleted</Checkbox>
+              <FileTrigger acceptedFileTypes={['.json', '.geojson']} onSelect={importFile}>
+                <ActionButton isDisabled={busy || !library.ready} aria-label="Import saved area GeoJSON">
+                  <DataUpload /><Text>Import GeoJSON</Text>
+                </ActionButton>
+              </FileTrigger>
+              {library.server && <ActionButton isDisabled={busy || !library.ready} onPress={() => { setError(''); setView('import'); }}>
+                Import browser data
+              </ActionButton>}
+              <ActionButton isDisabled={busy} onPress={() => run(async () => { await (library.retry || library.reload)(); })}>
+                <Refresh /><Text>Retry / refresh</Text>
+              </ActionButton>
+            </div>
+            {notice && <div role="status"><StatusLight variant="positive">{notice}</StatusLight></div>}
+            {!library.ready && <p role="status">Saved areas are not available yet. Original data has been kept.</p>}
+            {library.ready && !rows.length && <p className="aoi-empty">No {deleted ? 'deleted' : 'saved'} areas found.</p>}
+            <div className="aoi-list">{rows.map(row =>
+              <article key={row.id} aria-label={`Saved area ${row.label}`}>
+                <div className="aoi-row-info">
+                  <strong>{row.label}</strong>
+                  <small>{formatGeometryArea(geometryAreaSquareMeters(row.geojson.geometry))} · {row.source}{library.server && ' · v' + row.revision} · {new Date(row.updated_at).toLocaleDateString('en-US')}</small>
+                </div>
+                <div className="aoi-actions">
+                  {row.deleted_at ? <Button size="S" variant="accent" isDisabled={busy} onPress={() => run(() => library.restore(row))}>Restore</Button> : <>
+                    <Button size="S" variant="accent" isDisabled={busy || !onUse} onPress={() => use(row, false)}>Use</Button>
+                    <ActionButton size="S" isDisabled={busy || !onLocate} onPress={() => onLocate?.(snapshotFromRecord(row))}>Locate</ActionButton>
+                    <ActionButton size="S" isDisabled={busy || !onEdit} onPress={() => use(row, true)}>Edit on map</ActionButton>
+                    <ActionButton size="S" isDisabled={busy} onPress={() => startSave(row, { id: row.id, revision: row.revision })}>Rename</ActionButton>
+                    <ActionButton size="S" isDisabled={busy} onPress={() => run(() => library.remove(row))}>Delete</ActionButton>
+                  </>}
+                  <ActionButton size="S" onPress={() => exportArea(row)}>Export GeoJSON</ActionButton>
+                </div>
+              </article>)}</div>
+          </>}
+          </>}
+        </div>
+      </CustomDialog>}
+    </DialogContainer>
   </div>;
 }

@@ -2,6 +2,8 @@ import React, { Profiler, useEffect, useMemo } from 'react';
 import MapContainer from './components/MapContainer';
 import BasicLayerWorkspace from './presets/BasicLayerWorkspace';
 import { useAppContext } from './context/AppContext';
+import { ActionButton, Content, InlineAlert } from '@react-spectrum/s2';
+import Close from '@react-spectrum/s2/icons/Close';
 import {
   createReactProfilerHandler,
   installLongTaskObserver,
@@ -24,9 +26,7 @@ function App({ active = true }) {
         <MapContainer active={active} />
       </Profiler>
       <BasicLayerWorkspace />
-      <div className="ui">
-        <Warnings />
-      </div>
+      <Warnings />
     </div>
   );
 }
@@ -37,17 +37,10 @@ function Warnings() {
   if (!warning) return null;
 
   return (
-    <div className="warnings" role="status" aria-live="polite">
-      <span>{warning}</span>
-      <button
-        type="button"
-        className="warnings__close"
-        onClick={() => setWarning('')}
-        aria-label="Dismiss warning"
-        title="Dismiss"
-      >
-        &times;
-      </button>
+    <div className="warnings">
+      <InlineAlert variant="notice" fillStyle="subtleFill">
+        <Content>{warning} <ActionButton isQuiet size="S" aria-label="Dismiss warning" onPress={() => setWarning('')}><Close /></ActionButton></Content>
+      </InlineAlert>
     </div>
   );
 }

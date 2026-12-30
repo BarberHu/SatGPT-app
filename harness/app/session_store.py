@@ -82,7 +82,7 @@ class SessionStore:
             backfill_geo_index(db, self.path)
 
     @contextmanager
-    def connect(self, *, write=False):
+    def connect(self, *, owner=None, write=False):
         with closing(sqlite3.connect(self.path, timeout=3)) as db:
             db.row_factory = sqlite3.Row
             db.execute('PRAGMA foreign_keys=ON')
@@ -140,8 +140,91 @@ class SessionStore:
 
     @staticmethod
     def save_messages(db, cid, messages, *, touch=True):
-        value = encode(messages[-100:])
+        value = encode(messages)
         if touch:
             db.execute('UPDATE conversations SET messages=?, updated=? WHERE id=?', (value, timestamp(), cid))
         else:
             db.execute('UPDATE conversations SET messages=? WHERE id=?', (value, cid))
+
+    backend = 'sqlite'
+
+    @staticmethod
+    def close():
+        pass
+
+    @staticmethod
+    def check_dispatcher():
+        pass
+
+    @staticmethod
+    def current_id(db, owner):
+        row = db.execute('SELECT id FROM conversations WHERE owner=? AND deleted=0 ORDER BY updated DESC LIMIT 1',
+                         (owner,)).fetchone()
+        return row['id'] if row else None
+
+    def summaries(self, db, owner):
+        rows = db.execute('SELECT id, messages, updated FROM conversations WHERE owner=? AND deleted=0 '
+                          'ORDER BY updated DESC', (owner,))
+        for row in rows:
+            messages = self.messages(db, row)
+            title = next((m['content'] for m in messages if m['role'] == 'user'), 'New chat')
+            yield row['id'], title, row['updated'], len(messages), self.latest(db, owner, row['id'])
+
+    @staticmethod
+    def delete(db, cid):
+        db.execute('UPDATE conversations SET deleted=1 WHERE id=?', (cid,))
+
+    @staticmethod
+    def native_state(db, cid, state):
+        db.execute('UPDATE conversations SET native_state=? WHERE id=?', (state, cid))
+
+    @staticmethod
+    def messages(db, row):
+        return json.loads(row['messages'])
+
+    def page(self, db, row, before, limit):
+        items = self.messages(db, row)
+        end = min(len(items), before - 1) if before else len(items)
+        start = max(0, end - limit)
+        return items[start:end], start + 1 if start else None
+
+    def append_message(self, db, owner, cid, item):
+        messages = self.messages(db, self.owned(db, owner, cid))
+        self.save_messages(db, cid, [*messages, item])
+
+    def save_layer_message(self, db, cid, item, messages, *, touch=True):
+        self.save_messages(db, cid, messages, touch=touch)
+
+    @staticmethod
+    def previous(db, owner, request_id):
+        row = db.execute('SELECT receipt, fingerprint FROM tasks WHERE owner=? AND request_id=?',
+                         (owner, request_id)).fetchone()
+        return {'receipt': json.loads(row['receipt']), 'fingerprint': row['fingerprint']} if row else None
+
+    @staticmethod
+    def insert_task(db, owner, request_id, fingerprint, job):
+        db.execute('INSERT INTO tasks(id, conversation_id, owner, request_id, fingerprint, status, receipt) '
+                   'VALUES(?,?,?,?,?,?,?)', (job['id'], job['conversation_id'], owner, request_id,
+                                               fingerprint, job['status'], encode(job)))
+
+    def geo_context(self, owner, cid, job, *, replay=False):
+        context = {'db': str(self.path), 'owner': owner, 'conversation_id': cid, 'task_id': job}
+        if replay:
+            context['replay'] = True
+        return context
+
+    @staticmethod
+    def release_geo(context):
+        pass
+
+
+def open_store(state, *, required=False):
+    """An explicit state directory binding prevents tests or dev from using the live database."""
+    marker = state / 'postgres.json'
+    if marker.is_file():
+        from database.chat import PostgresStore
+        opts = json.loads(marker.read_text(encoding='utf-8-sig'))
+        return PostgresStore(state, Path(opts['config']))
+    if required:
+        raise RuntimeError('PostgreSQL required but the state directory has not been bound. Check postgres.json.')
+    return SessionStore(state / 'sessions.sqlite3')

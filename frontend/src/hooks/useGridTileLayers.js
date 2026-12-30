@@ -1,6 +1,8 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { MAPBOX_STREETS_V8 } from '../map/layerSpec';
 import { DEFAULT_ROAD_LEVELS } from '../map/roadLevels';
+import { onServer, workspaceStorage } from '../workspace/storage.js';
+import { getBoundsFromGeometry } from '../utils/aoi.js';
 import { aoiKey } from '../presets/PresetLayerStore';
 
 export const ROAD_NETWORK = { idPrefix: 'basic-road-network', name: 'Road network', sourceLayer: 'road', renderAs: 'line', levels: DEFAULT_ROAD_LEVELS };
@@ -9,9 +11,28 @@ export const BUILDING_FOOTPRINTS = { idPrefix: 'basic-building-footprints', name
 export default function useGridTileLayers(selectedAOI, service, { idPrefix, name, sourceLayer, renderAs, levels = null }) {
   const selection = useMemo(() => aoiKey(selectedAOI), [selectedAOI]);
   const scope = useMemo(() => service?.scope('basic:presets'), [service]);
-  const nextId = useRef(0);
+  const storageKey = 'satgpt:tiles:' + sourceLayer + ':v1';
   const installed = useRef(new Map());
-  const [rows, setRows] = useState([]);
+  const [rows, setRows] = useState(() => {
+    if (!onServer()) return [];
+    const saved = JSON.parse(workspaceStorage().getItem(storageKey) || '[]');
+    return saved.map(({ geometry, visible, levels: savedLevels }, i) => {
+      const { west, south, east, north } = getBoundsFromGeometry(geometry);
+      return { selection: aoiKey({ geojson: geometry }), visible, levels: savedLevels, status: 'loading',
+        layer: { id: idPrefix + '-' + (i + 1), name, kind: 'vector', url: MAPBOX_STREETS_V8,
+          sourceLayer, renderAs, bounds: [west, south, east, north] } };
+    });
+  });
+  const nextId = useRef(rows.length);
+  const lastSaved = useRef(null);
+  useEffect(() => {
+    if (!onServer()) return;
+    const value = JSON.stringify(rows.map(row => ({
+      geometry: JSON.parse(row.selection), visible: row.visible, levels: row.levels,
+    })));
+    if (lastSaved.current && lastSaved.current !== value) workspaceStorage().setItem(storageKey, value);
+    lastSaved.current = value;
+  }, [rows, storageKey]);
   const current = rows.find(row => row.selection === selection);
   const area = selectedAOI?.bounds;
 
@@ -103,12 +124,7 @@ export default function useGridTileLayers(selectedAOI, service, { idPrefix, name
     current,
     disabled,
     toggle: id => updateRow(id, row => ({ ...row, visible: !row.visible })),
-    toggleLevel: (id, level) => updateRow(id, row => row.levels ? ({
-      ...row,
-      levels: row.levels.includes(level)
-        ? row.levels.filter(item => item !== level)
-        : [...row.levels, level],
-    }) : row),
+    setLevels: (id, selected) => updateRow(id, row => row.levels ? { ...row, levels: selected } : row),
     remove: id => setRows(previous => previous.filter(row => row.layer.id !== id)),
   };
 }

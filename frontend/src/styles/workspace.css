@@ -1,84 +1,68 @@
-/* Shared chrome is scoped independently of Basic styles and lazy Agent theme. */
-.satgpt-root { width: 100%; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--satgpt-ui-soft); }
-.satgpt-topbar { position: relative; z-index: 40; flex: 0 0 58px; min-height: 58px; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; column-gap: 20px; padding: 0 24px; border-bottom: 1px solid var(--satgpt-ui-border); background: var(--satgpt-ui-header); color: var(--satgpt-ui-heading); font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; }
-.satgpt-topbar-brand { --satgpt-brand-reference-width: 174px; display: flex; align-items: center; gap: 6px; min-width: 0; }
-.satgpt-topbar-mark { display: block; flex: none; width: 30px; height: 30px; object-fit: contain; }
-/* Preserve the wordmark's original scale: 2954px crop from the 3543px-wide logo. */
-.satgpt-topbar-wordmark { display: block; flex: 0 1 auto; min-width: 0; width: calc(var(--satgpt-brand-reference-width) * 2954 / 3543); max-width: calc(100% * 2954 / 3543); height: auto; }
-.satgpt-mode-tabs { display: inline-flex; align-items: center; padding: 4px; border-radius: 10px; background: var(--satgpt-ui-hover); gap: 3px; }
-.satgpt-mode-tabs > button { appearance: none; border: 0; border-radius: 8px; background: transparent; color: var(--satgpt-ui-muted); font: inherit; font-size: 13px; font-weight: 600; letter-spacing: .2px; height: 36px; min-width: 110px; padding: 0 20px; cursor: pointer; transition: background .15s, color .15s; }
-.satgpt-mode-tabs > button:hover { background: var(--satgpt-ui-border); }
-.satgpt-mode-tabs > button[aria-selected="true"] { background: var(--satgpt-ui-accent); color: #fff; box-shadow: 0 2px 5px #2854a11c; }
-.satgpt-topbar-actions { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
-.satgpt-basemap { display: flex; align-items: center; min-width: 0; gap: 6px; font-size: 12px; }
-.satgpt-basemap select { min-width: 0; max-width: 142px; height: 32px; padding: 0 6px; border: 1px solid var(--satgpt-ui-border); border-radius: 6px; background: var(--satgpt-ui-header); color: var(--satgpt-ui-heading); font: inherit; }
-.satgpt-basemap select:focus-visible { outline: 2px solid var(--satgpt-ui-accent); outline-offset: 2px; }
-.satgpt-toolbar-button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--satgpt-ui-muted); cursor: pointer; }
-.satgpt-toolbar-button:hover { background: var(--satgpt-ui-hover); color: var(--satgpt-ui-accent); }
-.satgpt-toolbar-button:disabled { opacity: .35; cursor: default; }
-.satgpt-topbar button:focus-visible, .satgpt-settings-dialog button:focus-visible,
-.satgpt-help-dialog :is(button, a, [tabindex]):focus-visible { outline: 2px solid var(--satgpt-ui-accent); outline-offset: 3px; }
-.satgpt-mode-content { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; width: 100%; }
-.satgpt-mode-content > .harness-app.harness-shell { height: 100%; min-height: 0; }
-.satgpt-root .water { position: relative; height: 100%; }
-.satgpt-root .water .ui { bottom: var(--satgpt-panel-gap); }
-.satgpt-root .water .panel { height: 100%; max-height: 100% !important; }
-.satgpt-root .water .settings-button { position: absolute; }
-.satgpt-root .water .control-panel-title { font-size: 14px; font-weight: 600; color: var(--satgpt-ui-text); }
-.satgpt-mode-loading { padding: 32px; color: var(--satgpt-ui-muted); font-size: 13px; }
-.satgpt-capture-error { position: absolute; top: 64px; right: 18px; z-index: 45; border: 1px solid #efd9cf; border-radius: 8px; padding: 10px 14px; font-size: 12px; background: #fff8f3; color: #a4664b; }
-.satgpt-settings-overlay, .satgpt-help-overlay { position: fixed; inset: 0; background: #15233b44; z-index: 90; }
-.satgpt-settings-dialog { box-sizing: border-box; position: fixed; z-index: 91; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100vw - 32px)); padding: 26px; border: 1px solid var(--satgpt-ui-border); border-radius: 14px; background: #fff; box-shadow: 0 20px 70px #15233b30; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif; color: var(--satgpt-ui-text); }
-.satgpt-settings-dialog h2 { display: flex; align-items: center; gap: 10px; margin: 0 24px 14px 0; font-size: 17px; font-weight: 600; }
-.satgpt-settings-dialog p { margin: 0 0 24px; font-size: 12px; line-height: 1.9; color: var(--satgpt-ui-muted); }
-.satgpt-settings-badge { font-size: 10px; font-weight: 400; border: 1px solid var(--satgpt-ui-border); border-radius: 5px; padding: 3px 6px; color: var(--satgpt-ui-muted); }
-.satgpt-settings-dialog label { display: block; font-size: 12px; margin: 0 0 8px; }
-.satgpt-settings-dialog input { box-sizing: border-box; display: block; width: 100%; border: 1px solid var(--satgpt-ui-input-border); border-radius: 8px; background: var(--satgpt-ui-soft); padding: 11px 12px; font: inherit; font-size: 12px; color: var(--satgpt-ui-subtle); }
-.satgpt-settings-close { display: flex; align-items: center; justify-content: center; position: absolute; top: 16px; right: 16px; width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; color: var(--satgpt-ui-muted); cursor: pointer; }
-.satgpt-help-dialog {
-  position: fixed;
-  z-index: 91;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
+/* The same map and header serve both workspaces. Only the active tab panel accepts input. */
+.satgpt-root { position: relative; width: 100%; height: 100dvh; overflow: hidden; background: var(--satgpt-ui-soft); }
+.satgpt-workspace { height: 100%; }
+.satgpt-topbar {
+  position: relative;
+  z-index: 40;
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  box-sizing: border-box;
-  width: min(1000px, calc(100% - 24px));
-  max-height: calc(100dvh - 24px);
-  overflow: hidden;
-  border: 1px solid var(--satgpt-ui-border);
-  border-radius: 14px;
+  grid-template-columns: minmax(0, 1fr) max-content minmax(0, 1fr);
+  align-items: center;
+  column-gap: 16px;
+  min-height: 60px;
+  flex: none;
+  padding: 0 24px;
   background: var(--satgpt-ui-canvas);
-  box-shadow: 0 20px 70px #15233b30;
-  color: var(--satgpt-ui-text);
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  border-bottom: 1px solid var(--satgpt-ui-border);
 }
-.satgpt-help-header, .satgpt-help-tutorial-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; }
-.satgpt-help-header { padding: 10px 16px; border-bottom: 1px solid var(--satgpt-ui-border); }
-.satgpt-help-header h2, .satgpt-help-tutorial-heading h3 { margin: 0; color: var(--satgpt-ui-heading); font-weight: 600; }
-.satgpt-help-header h2 { font-size: 18px; }
-.satgpt-help-header button { flex: none; }
-.satgpt-help-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 16px; }
-.satgpt-help-dialog .satgpt-help-scroll:focus-visible { outline-offset: -3px; }
-.satgpt-help-nav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
-.satgpt-help-nav button { padding: 6px 10px; border: 1px solid var(--satgpt-ui-border); border-radius: 6px; background: var(--satgpt-ui-canvas); color: inherit; font: inherit; cursor: pointer; }
-.satgpt-help-nav button:hover, .satgpt-help-nav button[aria-pressed="true"] { background: var(--satgpt-ui-selected); color: var(--satgpt-ui-accent); }
-.satgpt-help-tutorial-heading { flex-wrap: wrap; margin-bottom: 12px; }
-.satgpt-help-tutorial-heading h3 { font-size: 16px; }
-.satgpt-help-tutorial-heading a { color: var(--satgpt-ui-accent); font-size: 13px; text-decoration: underline; }
-.satgpt-help-image { display: block; box-sizing: border-box; width: 100%; height: auto; border: 1px solid var(--satgpt-ui-border); border-radius: 8px; }
-@media (max-width: 960px) { .satgpt-basemap > span { display: none; } }
-@media (max-width: 800px) {
-  .satgpt-topbar { flex-basis: 100px; min-height: 100px; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 46px 46px; column-gap: 12px; padding: 0 14px 8px; }
-  .satgpt-topbar-brand { --satgpt-brand-reference-width: 136px; }
+.satgpt-topbar-brand { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.satgpt-topbar-brand > div { background-color: transparent; }
+.satgpt-topbar-mark { width: 30px; height: 30px; flex: none; object-fit: contain; }
+.satgpt-topbar-wordmark { width: 145px; min-width: 0; aspect-ratio: 2954 / 369; object-fit: contain; }
+.satgpt-topbar .satgpt-mode-tabs {
+  justify-self: center;
+  align-self: end;
+  min-width: max-content;
+  width: max-content;
+  /* Give Spectrum's overflow measurement room for fractional pixels at browser zoom. */
+  padding-inline: 4px;
+}
+.satgpt-topbar-actions { display: flex; justify-content: end; align-items: center; gap: 6px; min-width: 0; }
+.satgpt-basemap { display: flex; width: 212px; min-width: 0; align-items: center; gap: 8px; margin-inline-end: 4px; }
+.satgpt-basemap-label { font-size: 13px; color: var(--satgpt-ui-muted); }
+.satgpt-mode-content { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; width: 100%; }
+.satgpt-root .water { position: relative; height: 100%; }
+.satgpt-mode-loading { display: flex; gap: 10px; align-items: center; padding: 24px; color: var(--satgpt-ui-muted); }
+.satgpt-capture-error { position: absolute; top: 68px; right: 18px; z-index: 45; max-width: min(380px, 100% - 36px); }
+
+.satgpt-settings-note, .satgpt-help-hint { line-height: 1.55; margin: 0 0 16px; }
+.satgpt-help-tutorial-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-bottom: 8px; }
+.satgpt-help-tutorial-heading h3 { margin: 0; font-size: 16px; }
+.satgpt-help-image { width: 100%; height: auto; object-fit: contain; }
+.satgpt-help-image img { height: auto; }
+
+@media (max-width: 1080px) {
+  .satgpt-topbar { padding-inline: 16px; column-gap: 10px; }
+  .satgpt-basemap { width: 152px; }
+  .satgpt-basemap-label { display: none; }
+}
+@media (max-width: 900px) {
+  .satgpt-topbar { grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 52px auto; min-height: 0; }
+  .satgpt-mode-tabs { grid-column: 1 / -1; grid-row: 2; }
   .satgpt-topbar-actions { grid-column: 2; grid-row: 1; gap: 4px; }
-  .satgpt-basemap select { max-width: 116px; }
-  .satgpt-mode-tabs { grid-column: 1 / -1; grid-row: 2; justify-self: center; }
-  .satgpt-mode-tabs > button { min-width: 110px; height: 32px; padding: 0 18px; font-size: 12px; }
-  .satgpt-capture-error { top: 106px; left: 14px; right: 14px; }
+  .satgpt-capture-error { top: 108px; }
 }
-@media (prefers-reduced-motion: reduce) { .satgpt-topbar button { transition: none; } }
+@media (max-width: 480px) {
+  .satgpt-topbar { padding-inline: 12px; gap: 0 8px; }
+  .satgpt-topbar-mark { width: 26px; height: 26px; }
+  .satgpt-topbar-wordmark { width: 98px; }
+  .satgpt-basemap { width: 116px; margin: 0; }
+}
+@media (max-width: 365px) {
+  .satgpt-topbar-wordmark { display: none; }
+  .satgpt-mode-tabs .satgpt-mode-label { display: none; }
+  .satgpt-mode-tabs [role="tab"] { min-width: 44px; justify-content: center; }
+}
+
 /* One engine surface stays mounted while the business panels change. */
 .satgpt-root [hidden] { display: none !important; }
 .satgpt-map-surface { position: absolute; z-index: 1; inset: 0; visibility: hidden; overflow: hidden; }
@@ -87,25 +71,13 @@
 .satgpt-osm-popup strong { display: block; padding-right: 14px; }
 .satgpt-map-canvas { position: absolute; inset: 0; }
 .satgpt-map-viewport { position: absolute; inset: 0; pointer-events: none; }
-.satgpt-business-panel { position: absolute; z-index: 2; inset: 0; pointer-events: none; }
+.satgpt-business-panel { position: absolute; margin: 0; z-index: 2; inset: 0; pointer-events: none; }
 .satgpt-basic-panel .water { pointer-events: none; }
-.satgpt-basic-panel :is(.warnings, .settings-button) { pointer-events: auto; }
-.satgpt-business-panel .harness-app.harness-shell { height: 100%; min-height: 0; background: transparent; }
-.satgpt-agent-panel :is(.agent-history, .agent-chat, .agent-chat-reopen, .agent-mobile-tabs, .agent-resize-handle, .agent-map-layers, .agent-map-error) { pointer-events: auto; }
-.satgpt-business-panel.satgpt-agent-panel .agent-map-workspace { background: transparent; }
-.satgpt-map-status { position: absolute; bottom: 140px; left: 20px; right: 20px; background: #fff8f3; color: #a4664b; border-radius: 8px; padding: 12px; font-size: 12px; pointer-events: none; }
+.satgpt-basic-panel .warnings { pointer-events: auto; }
+.satgpt-agent-panel :is(.agent-map-layers, .agent-map-error) { pointer-events: auto; }
+.satgpt-map-status { position: absolute; bottom: 140px; left: 20px; right: 20px; pointer-events: none; }
 .satgpt-shared-scale { position: absolute; bottom: 30px; left: 16px; right: 16px; display: flex; justify-content: flex-end; pointer-events: none; }
-body:has(.satgpt-root[data-mode="basic"]) .harness-portal { display: none; }
 .workspace-distance-scale { box-sizing: border-box; align-self: flex-end; width: min(232px, 100%); height: 36px; padding: 0 30px 0 10px; display: flex; align-items: flex-end; justify-content: flex-end; border-radius: 0; background: transparent; color: #3b485c; box-shadow: none; font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .workspace-distance-axis { position: relative; height: 2px; margin-bottom: 3px; background: #3b485c; box-shadow: none; flex: none; }
 .workspace-distance-tick { position: absolute; bottom: -3px; height: 11px; width: 1.5px; background: #3b485c; transform: translateX(-50%); }
 .workspace-distance-tick > span { position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); white-space: nowrap; line-height: 1; }
-
-
-
-@media (min-width: 961px) {
-  .satgpt-basic-panel .water { --basic-library-width: 330px; --basic-map-inset: var(--basic-library-width); }
-  .satgpt-basic-panel .water:has(.library-collapsed) { --basic-map-inset: 0px; }
-  .satgpt-basic-panel .basic-map-viewport { left: var(--basic-map-inset); }
-}
-@media (min-width: 961px) and (max-width: 1050px) { .satgpt-basic-panel .water { --basic-library-width: 295px; } }

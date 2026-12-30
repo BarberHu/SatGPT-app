@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Download } from 'lucide-react';
+import {
+  ActionButton, Content, Disclosure, DisclosurePanel, DisclosureTitle, InlineAlert, ProgressCircle, Text,
+} from '@react-spectrum/s2';
+import Download from '@react-spectrum/s2/icons/Download';
 import CodeBlock from '../components/CodeBlock';
-import { Button } from '../ui/button';
 import { parseChartOption } from './parseOption.mjs';
 import './charts.css';
 
@@ -102,15 +104,18 @@ export default function ChartBlock({ code, pending = false }) {
   const title = Array.isArray(parsed.option?.title) ? parsed.option.title[0]?.text : parsed.option?.title?.text;
   return <section className="agent-chart" aria-label="Interactive chart" data-chart-state={pending ? 'pending' : error ? 'error' : ready ? 'ready' : 'loading'}>
     <div className="agent-chart-header"><span>Interactive chart</span>
-      <Button type="button" variant="ghost" size="sm" onClick={download} disabled={!ready || Boolean(error)} aria-label="Download chart as PNG"><Download />Save PNG</Button>
+      <ActionButton size="S" onPress={download} isDisabled={!ready || Boolean(error)} aria-label="Download chart as PNG"><Download /><Text>Save PNG</Text></ActionButton>
     </div>
     <div className="agent-chart-frame" hidden={Boolean(error) || pending}>
       <div ref={host} className="agent-chart-canvas" role="img" aria-label={typeof title === 'string' ? title : 'Chart of the supplied data'} />
-      {!ready ? <p className="agent-chart-placeholder" role="status">Loading chart…</p> : null}
+      {!ready && !error && !pending && <div className="agent-chart-placeholder">
+        <ProgressCircle size="S" isIndeterminate aria-label="Loading chart" /> Loading chart…
+      </div>}
     </div>
     {pending ? <p className="agent-chart-status" role="status">The chart will appear when the response is complete.</p> : null}
-    {error ? <p className="agent-chart-status agent-chart-error" role="alert">Chart unavailable: {error}</p> : null}
-    {exportError ? <p className="agent-chart-status" role="alert">{exportError}</p> : null}
-    {error || pending ? <CodeBlock code={code} language="echarts" /> : <details className="agent-chart-source"><summary>View chart JSON</summary><CodeBlock code={code} language="echarts" /></details>}
+    {(error || exportError) && <InlineAlert variant="negative" fillStyle="subtleFill">
+      <Content>{error ? `Chart unavailable: ${error}` : exportError}</Content>
+    </InlineAlert>}
+    {error || pending ? <CodeBlock code={code} language="echarts" /> : <Disclosure isQuiet density="compact"><DisclosureTitle>View chart JSON</DisclosureTitle><DisclosurePanel><CodeBlock code={code} language="echarts" /></DisclosurePanel></Disclosure>}
   </section>;
 }

@@ -59,7 +59,10 @@ class SpatialIndexTests(unittest.TestCase):
         with self.store.connect(write=True) as db:
             self.store.save_messages(db, self.cid, [{'role': 'user', 'content': 'unrelated'}] * 110)
         with self.store.connect() as db:
-            self.assertEqual(len(json.loads(self.store.owned(db, 'owner', self.cid)['messages'])), 100)
+            row = self.store.owned(db, 'owner', self.cid)
+            self.assertEqual(len(json.loads(row['messages'])), 110)
+            page, before = self.store.page(db, row, None, 100)
+            self.assertEqual((len(page), before), (100, 11))
         found = search(self.second, {'kind': 'flood', 'query': '雅加达洪水',
                     'start': '2020-01-01', 'end': '2020-01-03', 'area_ref': self.second['area_ref']})['results']
         self.assertEqual([item['data_ref'] for item in found], [old])

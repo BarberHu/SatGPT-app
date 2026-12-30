@@ -1,0 +1,7 @@
+.workspace-boot { min-height: 100dvh; display: grid; gap: 16px; place-content: center; justify-items: center; }
+.workspace-sync {
+  position: fixed; bottom: 16px; right: 16px; z-index: 10000; width: min(380px, calc(100vw - 32px));
+  display: grid; gap: 8px; justify-items: end; padding: 8px; background: white;
+  box-shadow: 0 3px 12px #253a6029; border-radius: 12px;
+}
+.workspace-preview { display: grid; gap: 8px; max-height: 35dvh; overflow: auto; overflow-wrap: anywhere; }

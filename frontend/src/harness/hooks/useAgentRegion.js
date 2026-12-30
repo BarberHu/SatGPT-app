@@ -1,3 +1,4 @@
+import { workspaceStorage } from '../../workspace/storage.js';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import MapboxDraw from '@mapbox/mapbox-gl-draw';
 import '@mapbox/mapbox-gl-draw/dist/mapbox-gl-draw.css';
@@ -21,7 +22,7 @@ export function useAgentRegion(conversationId, messages, active, draftKey) {
   const selection = useMemo(() => {
     if (conversationId && attached.current?.id === conversationId) return attached.current;
     let storage;
-    try { storage = window.localStorage; } catch { /* The live session also works without browser storage. */ }
+    try { storage = workspaceStorage(); } catch { /* The live session also works without browser storage. */ }
     return new RegionSelection(conversationId, storage, messages);
   }, [conversationId, draftKey]);
   const current = useRef(selection); current.current = selection;

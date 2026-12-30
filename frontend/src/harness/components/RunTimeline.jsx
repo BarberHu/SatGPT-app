@@ -1,35 +1,43 @@
 import React, { useEffect, useState } from 'react';
-import { Brain, Check, ChevronRight, CircleAlert, Loader2, Square, Wrench } from 'lucide-react';
+import { Disclosure, DisclosurePanel, DisclosureTitle, ProgressCircle } from '@react-spectrum/s2';
+import AlertTriangle from '@react-spectrum/s2/icons/AlertTriangle';
+import Checkmark from '@react-spectrum/s2/icons/Checkmark';
+import InfoCircle from '@react-spectrum/s2/icons/InfoCircle';
+import Lightbulb from '@react-spectrum/s2/icons/Lightbulb';
+import StopProcessing from '@react-spectrum/s2/icons/StopProcessing';
+import Tools from '@react-spectrum/s2/icons/Tools';
 import CodeBlock from './CodeBlock';
 
 const labels = { running: 'Running', done: 'Done', error: 'Failed', unknown: 'No result received' };
 const excerpt = value => String(value || '').replace(/\s+/g, ' ').slice(0, 180);
 
-function Fold({ className, label, children, ariaLabel }) {
-  return <details className={className} aria-label={ariaLabel}>
-    <summary>{label}<ChevronRight className="agent-chevron" size={13} /></summary>{children}
-  </details>;
+function Fold({ className, label, children }) {
+  return <Disclosure isQuiet density="compact" size="S" UNSAFE_className={className}>
+    <DisclosureTitle><span className="agent-timeline-title">{label}</span></DisclosureTitle>
+    <DisclosurePanel>{children}</DisclosurePanel>
+  </Disclosure>;
 }
 
 function TimelineRow({ row }) {
   const tool = row.kind === 'tool';
-  const Icon = tool ? (row.status === 'error' ? CircleAlert : Wrench) : row.kind === 'reasoning' ? Brain : Loader2;
+  const Icon = tool ? (row.status === 'error' ? AlertTriangle : Tools) : row.kind === 'reasoning' ? Lightbulb : InfoCircle;
   const label = tool ? row.name || 'Tool' : row.kind === 'reasoning' ? 'Thinking' : 'Status';
   const preview = tool ? excerpt(row.arguments || row.result) : excerpt(row.text);
-  return <details className="agent-timeline-row" data-event-id={row.id} data-kind={row.kind}>
-    <summary><Icon size={14} /><span className="agent-timeline-label">{label}</span>
+  return <div data-event-id={row.id} data-kind={row.kind}>
+    <Fold className="agent-timeline-row" label={<>
+      <Icon /><span className="agent-timeline-label">{label}</span>
       <span className="agent-timeline-excerpt">{preview || (row.streaming ? 'Generating…' : '')}</span>
-      {tool ? <small>{labels[row.status] || row.status}</small> : null}
-      <ChevronRight className="agent-chevron" size={12} />
-    </summary>
-    <div className="agent-timeline-detail">
-      {tool ? <>
-        {row.arguments ? <><p>Arguments</p><CodeBlock code={row.arguments} language="json" /></> : null}
-        {row.result ? <><p>Tool output</p><CodeBlock code={row.result} /></> : null}
-        {!row.result && row.status === 'running' ? <p>Waiting for tool result…</p> : null}
-      </> : <div className="agent-thought-text">{row.text}</div>}
-    </div>
-  </details>;
+      {tool && <small>{labels[row.status] || row.status}</small>}
+    </>}>
+      <div className="agent-timeline-detail">
+        {tool ? <>
+          {row.arguments ? <><p>Arguments</p><CodeBlock code={row.arguments} language="json" /></> : null}
+          {row.result ? <><p>Tool output</p><CodeBlock code={row.result} /></> : null}
+          {!row.result && row.status === 'running' ? <p>Waiting for tool result…</p> : null}
+        </> : <div className="agent-thought-text">{row.text}</div>}
+      </div>
+    </Fold>
+  </div>;
 }
 
 export function timelinePhases(rows = []) {
@@ -68,9 +76,9 @@ export default function RunTimeline({ rows = [], run = {}, pending = false, reco
   const failed = ['failed', 'interrupted'].includes(run.status);
   const title = reconnecting && !failed ? 'Reconnecting…' : status[run.status] || (pending ? 'Running' : 'Completed');
   const phases = timelinePhases(rows);
-  return <Fold className="agent-run-timeline" ariaLabel="Run timeline"
+  return <section aria-label="Run timeline"><Fold className="agent-run-timeline"
     label={<>{identity}<span className="agent-run-status">
-      {pending ? <Loader2 className="agent-spin" size={14} /> : run.status === 'cancelled' ? <Square size={14} /> : failed ? <CircleAlert size={14} /> : <Check size={14} />}
+      {pending ? <ProgressCircle size="S" isIndeterminate aria-label="Running" /> : run.status === 'cancelled' ? <StopProcessing /> : failed ? <AlertTriangle /> : <Checkmark />}
       <span>{title}{seconds !== null ? ` · ${seconds}s` : ''}</span>
     </span></>}>
     <div className="agent-run-phases">{phases.map((phase, index) => {
@@ -86,5 +94,5 @@ export default function RunTimeline({ rows = [], run = {}, pending = false, reco
     })}
     {!rows.length && pending ? <p className="agent-run-waiting">{run.status === 'queued'
       ? 'Waiting for an execution slot…' : 'Waiting for agent events…'}</p> : null}</div>
-  </Fold>;
+  </Fold></section>;
 }

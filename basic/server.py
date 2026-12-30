@@ -19,8 +19,6 @@ from satgpt_config import load_project_env, required_env, validate_config
 load_project_env()
 from .gee_service import gee_service, get_flood_images
 from .gee_code_generator import generate_flood_gee_code
-from harness.app.identity import owner_for
-from .business_layer_store import get_business_layer, resolve_business_layers, upsert_business_layers
 from .flood_api_services import (
     get_agent_raster_download_file,
     thin_geojson_geometry,
@@ -150,34 +148,6 @@ class FloodImageRequest(BaseModel):
     buffer_km: Optional[float] = 50
     bounds: Optional[GeoBounds] = None
     geojson: Optional[dict] = None
-
-
-class BusinessLayerRecord(BaseModel):
-    id: str
-    label: Optional[str] = None
-    kind: Optional[str] = None
-    source: Optional[str] = None
-    geometry_type: Optional[str] = None
-    bounds: Optional[dict] = None
-    center: Optional[dict] = None
-    geojson: Optional[dict] = None
-    created_at: Optional[str] = None
-    updated_at: Optional[str] = None
-    is_active: Optional[bool] = None
-    origin: Optional[str] = None
-    layer_role: Optional[str] = None
-
-
-class BusinessLayerUpsertRequest(BaseModel):
-    store_namespace: Optional[str] = "business_layer_store"
-    store_key: str
-    layers: list[BusinessLayerRecord]
-
-
-class BusinessLayerResolveRequest(BaseModel):
-    store_namespace: Optional[str] = "business_layer_store"
-    store_key: str
-    layer_ids: list[str]
 
 
 async def _get_request_payload(request: Request) -> dict:
@@ -496,45 +466,3 @@ async def get_flood_impact(request: FloodImpactRequest):
         raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/api/business-layers/upsert")
-async def upsert_business_layer_records(request: BusinessLayerUpsertRequest, http_request: Request):
-    saved_layers = upsert_business_layers(
-        owner_id=owner_for(http_request),
-        store_namespace=request.store_namespace,
-        store_key=request.store_key,
-        layers=[layer.model_dump() for layer in request.layers],
-    )
-    return {"success": True, "data": saved_layers}
-
-
-@router.get("/api/business-layers/{layer_id}")
-async def get_business_layer_record(
-    http_request: Request,
-    layer_id: str,
-    store_key: str,
-    store_namespace: str = "business_layer_store",
-):
-    layer = get_business_layer(
-        owner_id=owner_for(http_request),
-        layer_id=layer_id,
-        store_namespace=store_namespace,
-        store_key=store_key,
-    )
-    if not layer:
-        raise HTTPException(status_code=404, detail="Business layer not found.")
-    return {"success": True, "data": layer}
-
-
-@router.post("/api/business-layers/batch-resolve")
-async def batch_resolve_business_layers(request: BusinessLayerResolveRequest, http_request: Request):
-    layers = resolve_business_layers(
-        owner_id=owner_for(http_request),
-        layer_ids=request.layer_ids,
-        store_namespace=request.store_namespace,
-        store_key=request.store_key,
-    )
-    if len(layers) != len(request.layer_ids):
-        raise HTTPException(status_code=404, detail="Business layer not found.")
-    return {"success": True, "data": layers}

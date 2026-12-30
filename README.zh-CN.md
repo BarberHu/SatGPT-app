@@ -16,7 +16,7 @@ SatGPT 是基于 Google Earth Engine（GEE）的遥感分析应用，将交互�
 | 对话 | 流式回答、有序运行时间线、历史会话保存、运行中切换对话，以及停止运行中或排队中的任务。 |
 | 结果图层 | 按对话隔离图层，提供缩略图、观测日期、来源、图例、显隐控制、定位与移除。 |
 | 图表 | 回答完成后渲染交互式 ECharts 图表，支持复制配置和导出 PNG。 |
-| 共享工作区 | 模式切换时保留地图，支持调整聊天与地图面板大小、窄屏视图、比例尺和地图截图。 |
+| 共享工作区 | 模式切换时保留完整地图，支持可调宽悬浮面板、窄屏抽屉、比例尺和地图截图。 |
 
 网格选择通过被点击要素的 `FID` 获取原始 GeoJSON 中的完整坐标。选区显示与分析请求使用同一份完整几何范围，不受地图缩放和瓦片裁切影响。
 
@@ -26,10 +26,10 @@ SatGPT 是基于 Google Earth Engine（GEE）的遥感分析应用，将交互�
 | --- | --- |
 | `frontend/` | React、Vite、Mapbox GL JS、Streamdown 和 ECharts；提供共享地图及 Basic/Agent 界面。 |
 | `basic/` | Basic Python 业务模块，负责分析与问答，由统一 API 集成。 |
-| `harness/` | Python FastAPI 后端、共享 DeepSeek Harness runtime、持久化 SQLite 任务队列、GEE/OSM/地理编码工具与 worker，以及服务器发送事件（SSE）。 |
+| `harness/` | Python FastAPI 后端、共享 DeepSeek Harness runtime、持久化任务队列、GEE/OSM/地理编码工具与 worker，以及服务器发送事件（SSE）。 |
 | `scripts/` | Windows 安装与启动脚本，以及 Docker Compose 部署配置。 |
 
-后端安装内置的 `flood-extent`、`flood-exposure`、`sentinel2-latest` 和 `rainfall-analysis` Skill。Agent 任务进入持久化 SQLite 队列，并在配置的执行名额范围内并发运行；切换对话后，原任务在后台继续，并将结果保存到原对话。
+后端安装内置的 `flood-extent`、`flood-exposure`、`sentinel2-latest` 和 `rainfall-analysis` Skill。Agent 任务进入持久化队列，并在配置的执行名额范围内并发运行；切换对话后，原任务在后台继续，并将结果保存到原对话。
 
 ## 环境要求
 
@@ -118,9 +118,11 @@ Windows 的 `dev` 命令在 `127.0.0.1` 上启动 Vite（`3001`）和独立开�
 4. 点击方形 **Stop response** 按钮，取消运行中或排队中的任务。任务记录为 **Stopped**，适用时关闭其运行进程，随后可继续提问。停止操作不要求输入框有文字或地图可用。
 5. 在结果图层卡片中查看缩略图、观测日期、来源和图例，控制显隐、查看详情、定位或移除图层。未知日期会明确标注；缩略图失败不影响交互图层的使用。
 6. 需要时请求生成图表。有效的小写 `echarts` JSON 代码块在回答完成后渲染，支持复制图表配置和导出 PNG；无效配置会显示源内容及错误。开发模式的预览入口为 [http://127.0.0.1:3001/?review=echarts](http://127.0.0.1:3001/?review=echarts)。
-7. 地图就绪后，使用截图按钮保存共享地图当前画面。窄屏设备需先打开 Agent 地图视图。
+7. 地图就绪后，使用截图按钮保存共享地图当前画面。
 
-模式切换保留地图和视角，不重载底图，也不自动定位结果。Agent 图层按对话隔离。比例尺随地图移动、缩放及面板尺寸更新，并自动切换米和公里。
+模式切换保留地图和视角，不重载底图，也不自动定位结果。Agent 图层按对话隔离。比例尺随地图移动和缩放更新，并自动切换米和公里。
+
+拖动图层库或聊天浮窗的右侧边缘即可调宽，也可用 Tab 聚焦调宽手柄，再按左右方向键。双击手柄或按 Enter 恢复默认宽度。点击聊天标题旁的历史按钮可在同一浮窗中切换对话。窄屏下收起抽屉即可查看 Current layers。浮窗开合不改变地图范围，使用当前视图分析时也包含浮窗下方的区域。
 
 界面统一使用英文，日期和数字采用 `en-US`，距离使用 `m` / `km`。底图优先使用英文地名，缺失时保留原地名。Basic 摘要、Agent 回答、图层名称与图例默认使用英文，用户明确要求其他语言时遵循其要求。已有消息、图层元数据和用户输入不会被自动翻译。**Settings** 目前为预留入口，不接收或保存个人 API 密钥。
 
@@ -201,6 +203,10 @@ requirements.txt      统一直接及间接依赖，固定到已验证版本
 .env.example          根目录配置模板
 ```
 
+## 匿名会话数据库
+
+已迁移的实例使用 PostgreSQL + PostGIS。新环境在绑定之前仍兼容 SQLite。运行库和开发库分别绑定各自的浏览器签名状态。详见[迁移、验收和恢复流程](docs/POSTGRES_CHAT.md)。
+
 ## 后端迁移与限制
 
 Basic 包目录已改名为 `basic/`，Python 导入统一使用 `basic`。现有 API 路径（包括 `/api/agent-raster-*`）及 `AGENT_PORT` 保持不变；Compose 中的 `agent` 服务名继续表示统一后端。
@@ -213,9 +219,9 @@ Basic 包目录已改名为 `basic/`，Python 导入统一使用 `basic`。现�
 
 现有 `.env`、凭据、`harness/state/`、浏览器图层记录及 `basic-venv/` 均保留。停止旧服务并验证新启动流程后，可自行删除仅包含旧 Python 环境的 `basic-venv/`；保留 `harness/.venv/` 和 `harness/state/`。Compose 迁移先停止旧栈，不加 `-v`，继续使用原项目名及 `harness_state` 卷，详见 [PRODUCTION.md](PRODUCTION.md)。
 
-Harness 保留多轮本地会话，并通过持久化 SQLite 队列按 `SATGPT_AGENT_TASKS` 的执行名额并发运行任务。一个共享 runtime 最多常驻 `SATGPT_AGENT_RESIDENT_SESSIONS` 个原生会话。GEE 工具调用使用由 `SATGPT_GEE_WORKERS` 和 `SATGPT_GEE_QUEUE_LIMIT` 控制的按需 worker 池；目录刷新和缩略图任务使用各自有界的后台资源。Basic 限制同步 GEE 请求的并发，并在线程中执行这些请求。浏览器从 Earth Engine 加载预设瓦片，从 Mapbox 加载道路和建筑瓦片。
+Harness 保留多轮本地会话，并通过持久化队列按 `SATGPT_AGENT_TASKS` 的执行名额并发运行任务。一个共享 runtime 最多常驻 `SATGPT_AGENT_RESIDENT_SESSIONS` 个原生会话。GEE 工具调用使用由 `SATGPT_GEE_WORKERS` 和 `SATGPT_GEE_QUEUE_LIMIT` 控制的按需 worker 池；目录刷新和缩略图任务使用各自有界的后台资源。Basic 限制同步 GEE 请求的并发，并在线程中执行这些请求。浏览器从 Earth Engine 加载预设瓦片，从 Mapbox 加载道路和建筑瓦片。
 
-两个模式共享 HTTP 进程、线程资源、内存和故障范围，重启后端会同时中断两边。已接纳任务的回执和对话记录存入 SQLite，正在执行的 runtime 工作及业务图层缓存仍属于当前进程。由于本地 runtime 与状态不在多进程间协调，必须采用单 HTTP worker、单后端副本。本次合并不承诺模型/GEE 响应或内存占用一定改善。
+两个模式共享 HTTP 进程、线程资源、内存和故障范围，重启后端会同时中断两边。已接纳任务的回执和对话记录存入所选数据库，正在执行的 runtime 工作仍属于当前进程。PostgreSQL 模式下，研究区、业务图层与工作区配置按匿名浏览器身份持久化。旧浏览器数据请在原站点打开 **Intelligent analysis → Saved areas → Import browser data**，核对后勾选自己的数据。由于本地 runtime 与状态不在多进程间协调，必须采用单 HTTP worker、单后端副本。本次合并不承诺模型/GEE 响应或内存占用一定改善。
 
 ## 更多文档
 

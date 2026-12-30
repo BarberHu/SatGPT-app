@@ -1,3 +1,4 @@
+import { fitWorkspaceBounds } from './workspaceFit';
 import mapboxgl from 'mapbox-gl';
 import { BasicMapPort } from './BasicMapPort';
 import { BUILDING_FOOTPRINT_MIN_ZOOM, MAPBOX_STREETS_V8 } from './layerSpec';
@@ -15,9 +16,9 @@ const LAYER_SUFFIXES = ['', '-fill', '-line', '-point', ':label'];
 
 /** The only module that knows Mapbox GL JS source/layer APIs. */
 export class MapboxAdapter {
-  constructor(container, { token, style, initialView }) {
+  constructor(container, { token, style, initialView, hideAdministrativeBoundaries = false, hideRoads = false }) {
     mapboxgl.accessToken = token;
-    this.basemap = { style, hideAdministrativeBoundaries: false, hideRoads: false };
+    this.basemap = { style, hideAdministrativeBoundaries, hideRoads };
     this.styleReady = false;
     this.tileErrors = new Set();
     this.gridOverlays = new Map();
@@ -141,7 +142,7 @@ export class MapboxAdapter {
   }
 
   setView({ center, zoom, bounds, bearing, pitch }) {
-    if (bounds) this.map.fitBounds([[bounds[0], bounds[1]], [bounds[2], bounds[3]]]);
+    if (bounds) fitWorkspaceBounds(this.map, [[bounds[0], bounds[1]], [bounds[2], bounds[3]]]);
     else this.map.easeTo({ center, zoom, bearing, pitch });
   }
 

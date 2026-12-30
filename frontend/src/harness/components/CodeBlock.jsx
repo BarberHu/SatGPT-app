@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Check, Copy } from 'lucide-react';
-import { Button } from '../ui/button';
+import { ActionButton, Text } from '@react-spectrum/s2';
+import Checkmark from '@react-spectrum/s2/icons/Checkmark';
+import Copy from '@react-spectrum/s2/icons/Copy';
 
 export default function CodeBlock({ code, language = 'text', label }) {
   const [copied, setCopied] = useState(false);
@@ -11,9 +12,9 @@ export default function CodeBlock({ code, language = 'text', label }) {
   };
   return <div className="agent-code">
     <div className="agent-code-header"><span>{label || language}</span>
-      <Button type="button" variant="ghost" size="sm" onClick={copy} aria-label="Copy code">
-        {copied ? <Check /> : <Copy />}{copied ? 'Copied' : 'Copy'}
-      </Button>
+      <ActionButton isQuiet size="S" onPress={copy} aria-label="Copy code">
+        {copied ? <Checkmark /> : <Copy />}<Text>{copied ? 'Copied' : 'Copy'}</Text>
+      </ActionButton>
     </div>
     <pre tabIndex={0}><code className={`language-${language}`}>{code}</code></pre>
     {error ? <p role="status">{error}</p> : null}
