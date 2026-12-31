@@ -4,4 +4,3 @@
   display: grid; gap: 8px; justify-items: end; padding: 8px; background: white;
   box-shadow: 0 3px 12px #253a6029; border-radius: 12px;
 }
-.workspace-preview { display: grid; gap: 8px; max-height: 35dvh; overflow: auto; overflow-wrap: anywhere; }

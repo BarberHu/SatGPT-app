@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { IDBFactory } from 'fake-indexeddb';
 import { AoiLibraryProvider, useAoiLibrary } from './AoiLibraryContext';
 import AreaControls from './AreaControls';
+import { serverRepository } from './serverRepository';
 import { aoiSnapshot } from './snapshot';
 import { RegionSelection } from '../harness/map/regionSelection';
 
@@ -47,6 +48,18 @@ test('one library shares Basic saves with Agent; rename/delete/hide/clear preser
   const checkbox=document.querySelector('.aoi-dialog input[type=checkbox]');await act(async()=>checkbox.click());await flush();await click('Restore');
   expect(state.library.records[0].deleted_at).toBeNull();
   await click('Close saved areas');await click('Remove selection');expect(state.selection.snapshot()).toBeNull();expect(state.library.records).toHaveLength(1);
+});
+
+test('server-backed Saved areas offers GeoJSON import without legacy browser migration', async () => {
+  const list = vi.spyOn(serverRepository, 'list').mockResolvedValue([]);
+  try {
+    await act(async () => root.render(<AoiLibraryProvider repository={serverRepository}><Probe /></AoiLibraryProvider>));
+    await click('Saved areas');
+    const dialog = document.querySelector('.aoi-dialog');
+    expect(dialog.textContent).toContain('Saved on the server');
+    expect(dialog.textContent).not.toContain('Import browser data');
+    expect(dialog.querySelector('button[aria-label="Import saved area GeoJSON"]').disabled).toBe(false);
+  } finally { list.mockRestore(); }
 });
 
 test('read failures block writes and migration, while retaining an explicit retry path',async()=>{

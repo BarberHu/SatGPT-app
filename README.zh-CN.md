@@ -221,7 +221,7 @@ Basic 包目录已改名为 `basic/`，Python 导入统一使用 `basic`。现�
 
 Harness 保留多轮本地会话，并通过持久化队列按 `SATGPT_AGENT_TASKS` 的执行名额并发运行任务。一个共享 runtime 最多常驻 `SATGPT_AGENT_RESIDENT_SESSIONS` 个原生会话。GEE 工具调用使用由 `SATGPT_GEE_WORKERS` 和 `SATGPT_GEE_QUEUE_LIMIT` 控制的按需 worker 池；目录刷新和缩略图任务使用各自有界的后台资源。Basic 限制同步 GEE 请求的并发，并在线程中执行这些请求。浏览器从 Earth Engine 加载预设瓦片，从 Mapbox 加载道路和建筑瓦片。
 
-两个模式共享 HTTP 进程、线程资源、内存和故障范围，重启后端会同时中断两边。已接纳任务的回执和对话记录存入所选数据库，正在执行的 runtime 工作仍属于当前进程。PostgreSQL 模式下，研究区、业务图层与工作区配置按匿名浏览器身份持久化。旧浏览器数据请在原站点打开 **Intelligent analysis → Saved areas → Import browser data**，核对后勾选自己的数据。由于本地 runtime 与状态不在多进程间协调，必须采用单 HTTP worker、单后端副本。本次合并不承诺模型/GEE 响应或内存占用一定改善。
+两个模式共享 HTTP 进程、线程资源、内存和故障范围，重启后端会同时中断两边。已接纳任务的回执和对话记录存入所选数据库，正在执行的 runtime 工作仍属于当前进程。PostgreSQL 模式下，研究区、业务图层与工作区配置按匿名浏览器身份持久化。由于本地 runtime 与状态不在多进程间协调，必须采用单 HTTP worker、单后端副本。本次合并不承诺模型/GEE 响应或内存占用一定改善。
 
 ## 更多文档
 

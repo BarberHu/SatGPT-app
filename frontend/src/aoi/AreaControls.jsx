@@ -12,7 +12,6 @@ import Refresh from '@react-spectrum/s2/icons/Refresh';
 import { useAoiLibrary } from './AoiLibraryContext';
 import { aoiSnapshot, exportAoiGeoJSON, newAoiId, snapshotFromRecord } from './snapshot.js';
 import { formatGeometryArea, geometryAreaSquareMeters } from '../utils/geometryArea';
-import BrowserImport from '../workspace/BrowserImport.jsx';
 import './areas.css';
 
 export default function AreaControls({ current, scopeKey, disabled, onUse, onEdit, onLocate, onClear,
@@ -68,7 +67,6 @@ export default function AreaControls({ current, scopeKey, disabled, onUse, onEdi
   const duplicate = draft && library.records.some(row => !row.deleted_at && row.id !== target?.id
     && JSON.stringify(row.geojson.geometry) === JSON.stringify(draft.geojson.geometry));
   const close = () => {
-    if (view === 'import' && busy) return;
     operation.current++;
     setView(null);
     setBusy(false);
@@ -98,13 +96,12 @@ export default function AreaControls({ current, scopeKey, disabled, onUse, onEdi
     </>)}
     {!view && notice && <small role="status">{notice}</small>}
     <DialogContainer onDismiss={close}>
-      {view && <CustomDialog size={view === 'save' ? 'M' : 'L'} isDismissible={view !== 'import' || !busy} UNSAFE_className="aoi-dialog">
+      {view && <CustomDialog size={view === 'save' ? 'M' : 'L'} isDismissible UNSAFE_className="aoi-dialog">
         <div className="aoi-heading">
-          <Heading slot="title">{view === 'save' ? 'Save area' : view === 'import' ? 'Import browser data' : 'Saved areas'}</Heading>
-          <ActionButton isQuiet aria-label="Close saved areas" isDisabled={view === "import" && busy} onPress={close}><Close /></ActionButton>
+          <Heading slot="title">{view === 'save' ? 'Save area' : 'Saved areas'}</Heading>
+          <ActionButton isQuiet aria-label="Close saved areas" onPress={close}><Close /></ActionButton>
         </div>
         <div className="aoi-body">
-          {view === 'import' ? <BrowserImport onBack={showLibrary} onBusy={setBusy} refresh={library.reload} /> : <>
           <p>{library.server ? 'Saved on the server for this anonymous browser session. Clearing site cookies removes access. Export GeoJSON to keep a copy.'
             : 'Saved in this browser for this site. Export GeoJSON to keep a backup or move an area to another device.'}</p>
           {(error || library.error) && <InlineAlert styles={style({ width: 'full' })} variant="negative" fillStyle="subtleFill">
@@ -134,9 +131,6 @@ export default function AreaControls({ current, scopeKey, disabled, onUse, onEdi
                   <DataUpload /><Text>Import GeoJSON</Text>
                 </ActionButton>
               </FileTrigger>
-              {library.server && <ActionButton isDisabled={busy || !library.ready} onPress={() => { setError(''); setView('import'); }}>
-                Import browser data
-              </ActionButton>}
               <ActionButton isDisabled={busy} onPress={() => run(async () => { await (library.retry || library.reload)(); })}>
                 <Refresh /><Text>Retry / refresh</Text>
               </ActionButton>
@@ -161,7 +155,6 @@ export default function AreaControls({ current, scopeKey, disabled, onUse, onEdi
                   <ActionButton size="S" onPress={() => exportArea(row)}>Export GeoJSON</ActionButton>
                 </div>
               </article>)}</div>
-          </>}
           </>}
         </div>
       </CustomDialog>}
