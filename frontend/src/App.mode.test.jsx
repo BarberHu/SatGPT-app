@@ -52,6 +52,8 @@ test('one persistent branded workspace creates one map, preserves mode state and
  await act(async () => { await vi.waitFor(() => expect(FakeMap.instances).toHaveLength(1)); });
  await flush();
  const raw=FakeMap.instances[0];const canvas=node.querySelector('canvas');const header=node.querySelector('header');
+ expect(raw.options.logoPosition).toBe('bottom-right');
+ expect(raw.options.attributionControl).not.toBe(false);
  expect(state.mounts.basic).toBe(1);expect(raw.controls).toHaveLength(1);
  const before={...raw.view};
  for(let i=0;i<3;i++){await select('agent');await flush();await select('basic');await flush();}

@@ -70,13 +70,41 @@
 .satgpt-osm-popup { z-index: 3; overflow-wrap: anywhere; }
 .satgpt-osm-popup strong { display: block; padding-right: 14px; }
 .satgpt-map-canvas { position: absolute; inset: 0; }
+/* Keep the native Mapbox controls in one row below the ruler. */
+.satgpt-map-canvas .mapboxgl-ctrl-bottom-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  right: 8px;
+  bottom: calc(7px + env(safe-area-inset-bottom));
+  max-width: calc(100% - 16px);
+}
+.satgpt-map-canvas .mapboxgl-ctrl-bottom-right > .mapboxgl-ctrl { margin: 0; }
+.satgpt-map-canvas .mapboxgl-ctrl-attrib {
+  font-size: 11px;
+  line-height: 16px;
+  background-color: rgb(255 255 255 / 82%);
+  border-radius: 4px;
+}
+.satgpt-map-canvas .mapboxgl-ctrl-attrib.mapboxgl-compact { min-height: 24px; border-radius: 12px; }
+.satgpt-map-canvas .mapboxgl-ctrl-attrib a { white-space: nowrap; }
 .satgpt-map-viewport { position: absolute; inset: 0; pointer-events: none; }
 .satgpt-business-panel { position: absolute; margin: 0; z-index: 2; inset: 0; pointer-events: none; }
 .satgpt-basic-panel .water { pointer-events: none; }
 .satgpt-basic-panel .warnings { pointer-events: auto; }
 .satgpt-agent-panel :is(.agent-map-layers, .agent-map-error) { pointer-events: auto; }
 .satgpt-map-status { position: absolute; bottom: 140px; left: 20px; right: 20px; pointer-events: none; }
-.satgpt-shared-scale { position: absolute; bottom: 30px; left: 16px; right: 16px; display: flex; justify-content: flex-end; pointer-events: none; }
+.satgpt-shared-scale { position: absolute; bottom: calc(32px + env(safe-area-inset-bottom)); left: 16px; right: 16px; display: flex; justify-content: flex-end; pointer-events: none; }
+@media (min-width: 761px) and (max-width: 815px) {
+  /* Extra imagery credits can wrap next to the 360px conversation panel. */
+  .satgpt-map-canvas .mapboxgl-ctrl-bottom-right { max-width: calc(100% - 400px); }
+  .satgpt-shared-scale { bottom: calc(44px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 640px) {
+  .satgpt-map-canvas .mapboxgl-ctrl-bottom-right { bottom: calc(4px + env(safe-area-inset-bottom)); }
+  .satgpt-shared-scale { right: 124px; left: 6px; bottom: calc(4px + env(safe-area-inset-bottom)); }
+  .satgpt-map-surface:has(.mapboxgl-compact-show) .satgpt-shared-scale { display: none; }
+}
 .workspace-distance-scale { box-sizing: border-box; align-self: flex-end; width: min(232px, 100%); height: 36px; padding: 0 30px 0 10px; display: flex; align-items: flex-end; justify-content: flex-end; border-radius: 0; background: transparent; color: #3b485c; box-shadow: none; font-size: 11px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .workspace-distance-axis { position: relative; height: 2px; margin-bottom: 3px; background: #3b485c; box-shadow: none; flex: none; }
 .workspace-distance-tick { position: absolute; bottom: -3px; height: 11px; width: 1.5px; background: #3b485c; transform: translateX(-50%); }

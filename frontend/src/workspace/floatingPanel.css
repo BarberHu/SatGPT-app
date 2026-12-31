@@ -12,7 +12,7 @@
 }
 .workspace-float {
   width: var(--panel-width);
-  bottom: 40px; /* Leave the map credits clear. */
+  bottom: 16px;
   outline: none;
   overscroll-behavior: contain;
 }
@@ -68,4 +68,11 @@
 }
 @media (max-width: 760px) and (max-height: 600px) {
   .workspace-float { inset: 8px auto 66px 8px; height: auto; width: min(396px, 100% - 66px); }
+}
+@media (max-width: 640px) {
+  /* With native compact attribution the ruler fits beside the credits. */
+  .workspace-float { bottom: calc(44px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 640px) and (min-height: 601px) {
+  .workspace-float { height: min(calc(74% + 24px), 664px, calc(100% - 198px)); }
 }

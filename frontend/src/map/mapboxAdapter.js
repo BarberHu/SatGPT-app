@@ -25,6 +25,7 @@ export class MapboxAdapter {
     this.map = new mapboxgl.Map({
       container, style, center: initialView?.center || [102, 16.5], zoom: initialView?.zoom ?? 5,
       bearing: initialView?.bearing ?? 0, pitch: initialView?.pitch ?? 0,
+      logoPosition: 'bottom-right',
       preserveDrawingBuffer: true,
     });
     this.map.getCanvas().dataset.mapInstance = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
